@@ -346,6 +346,18 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
 .addr-msg.ok{color:var(--ok)}.addr-msg.no{color:var(--r2)}
 .locbtn{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;border:1.5px solid var(--r);background:var(--r3);color:var(--r2);border-radius:12px;padding:.8rem 1rem;font-weight:700;transition:background .15s}
 .locbtn:hover{background:#ffe4da}.locbtn:disabled{opacity:.7;cursor:progress}
+.acct{display:flex;align-items:center;gap:.4rem;white-space:nowrap}.acct b{font-weight:600;max-width:9rem;overflow:hidden;text-overflow:ellipsis}
+.addr-form[hidden],.addr-form [hidden]{display:none!important}
+.hp{position:absolute!important;left:-9999px;width:1px;height:1px;opacity:0}
+.lg-via{grid-template-columns:repeat(2,1fr)}.lg-via[hidden]{display:none}
+.lg-code{font-size:1.8rem!important;letter-spacing:.5em;text-align:center;font-weight:800}
+.lg-links{display:flex;justify-content:space-between}
+.linkb{background:none;border:0;color:var(--r2);font-weight:700;padding:.3rem 0}.linkb:disabled{color:var(--mut)}
+.acc-box{max-width:620px;margin:30px auto}.acc-box .box{margin-bottom:16px}
+.acc-o{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.acc-o small{display:block;color:var(--mut)}
+.co-login{display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--r3);border:1.5px solid var(--r);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+.co-login p{margin:0}
 .or{display:flex;align-items:center;gap:.7rem;color:var(--mut);font-size:.8rem}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
 .filled{animation:filled 1.6s ease}
 @keyframes filled{0%,40%{background:#fff4d6;border-color:var(--gold)}}
@@ -481,6 +493,7 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
   .search{order:4;flex-basis:100%;max-width:none;display:none}
   .search.open{display:block}
   .hide-m{display:none}
+  .acct{padding:.5rem .7rem}.acct b{display:none}
   .cartbtn{margin-left:auto}
   .hero{min-height:420px}
 

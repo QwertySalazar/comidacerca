@@ -4,6 +4,7 @@ const mysql = require("mysql2/promise");
 
 const cfg = {
   host: process.env.DB_HOST || "localhost",
+  port: +process.env.DB_PORT || 3306,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
@@ -72,7 +73,7 @@ const SCHEMA = [
 const DEFAULTS = {
   nombre: "ComidaCerca", abierto: "1", telefono: "", email: "", ciudad: "Madrid",
   envio_gratis: "25", servicio: "0.49", segunda_pct: "20", horario: "Todos los días de 12:00 a 00:00",
-  pagos: JSON.stringify(["efectivo", "tarjeta", "bizum"]), aviso: "Versión de prueba", legal_aviso: "", legal_privacidad: ""
+  pagos: JSON.stringify(["efectivo", "tarjeta", "bizum"]), solo_cuenta: "1", aviso: "Versión de prueba", legal_aviso: "", legal_privacidad: ""
 };
 
 async function init() {

@@ -28,7 +28,11 @@
     pagos: [{ id: "tarjeta", n: "Tarjeta (datáfono)" }, { id: "bizum", n: "Bizum" }, { id: "efectivo", n: "Efectivo" }] };
   const PAGOS = SET.pagos && SET.pagos.length ? SET.pagos : [{ id: "efectivo", n: "Efectivo" }];
   const PAY_I = { tarjeta: ["💳", "Al repartidor"], bizum: ["📱", "Al recibirlo"], efectivo: ["💶", "Al repartidor"] };
-  const api = async (method, path, body) => { const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "No se pudo conectar. Inténtalo de nuevo."); return j; };
+  const api = async (method, path, body) => {
+    const h = { "Content-Type": "application/json" }; if (S.cli && S.cli.token) h["X-Cliente"] = S.cli.token;
+    const r = await fetch(API + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || "No se pudo conectar. Inténtalo de nuevo."); e.status = r.status; throw e; } return j;
+  };
   const av = $(".aviso"); if (av) { av.textContent = SET.aviso || ""; av.hidden = !SET.aviso; }
   if (LIVE) { const emp = $("#empLink"); if (emp) emp.hidden = false; }
   const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -59,6 +63,7 @@
     favs: new Set(load("cc_favs", [])),
     coupon: load("cc_coupon", null),
     order: load("cc_order", null),
+    cli: load("cc_cli", null), // cuenta del cliente: { token, nombre, email, tel }
     f: { cat: null, chips: new Set(), sort: "rec" }
   };
   S.cart = S.cart.filter(l => DISH[l.did]);
@@ -389,9 +394,10 @@
   }
   function viewCheckout() {
     if (!S.cart.length) return `<div class="wrap empty-state"><div class="e">🛍️</div><h2>Tu pedido está vacío</h2><p>Elige algo rico y vuelve aquí para pagar.</p><a class="btn" href="#/">Ver restaurantes</a></div>`;
-    const a = S.addr || {}, me = load("cc_me", {});
+    const a = S.addr || {}, me = { ...(S.cli ? { nombre: S.cli.nombre, tel: S.cli.tel } : {}), ...load("cc_me", {}) };
     return `<div class="wrap co"><div>
       <a href="#/" class="muted">← Seguir pidiendo</a><h1 style="margin-top:10px">Finalizar pedido</h1>
+      ${CUENTA && !S.cli ? `<div class="co-login"><p>${CUENTA.obligatoria ? "🔒 <b>Para pedir, entra con tu móvil o correo.</b> Te mandamos un código." : "👤 Entra y guardamos tus datos para la próxima vez."}</p><button type="button" class="btn${CUENTA.obligatoria ? "" : " dark"}" data-act="login">Entrar</button></div>` : ""}
       <form id="coForm" class="f" novalidate>
         <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
           <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
@@ -415,6 +421,102 @@
       </form></div>
       <aside class="side" style="display:block" id="coSum">${summaryHTML()}</aside></div>`;
   }
+  // ---------- Cuenta del cliente (código por correo o SMS)
+  const CUENTA = LIVE && SET.cuenta && (SET.cuenta.email || SET.cuenta.sms) ? SET.cuenta : null;
+  const mustLogin = () => !!(CUENTA && CUENTA.obligatoria && !S.cli);
+  function paintAcct() { const t = $("#acctTxt"); if (t) t.textContent = S.cli ? S.cli.nombre.split(" ")[0] : "Entrar"; }
+  function setCli(c) {
+    S.cli = c; save("cc_cli", c); paintAcct();
+    if (c) { const me = load("cc_me", {}); save("cc_me", { ...me, nombre: me.nombre || c.nombre, tel: me.tel || c.tel }); }
+  }
+  const LG = { via: "sms", dest: "", shown: 0, nuevo: false, after: null, timer: null };
+  function openLogin(why, after) {
+    if (!CUENTA) return toast("👤 Pronto podrás crear tu cuenta");
+    LG.after = after || null; LG.shown = Date.now();
+    const vias = [CUENTA.sms && ["sms", "📱 Móvil"], CUENTA.email && ["email", "✉️ Correo"]].filter(Boolean);
+    if (!vias.some(v => v[0] === LG.via)) LG.via = vias[0][0];
+    $("#lgVia").hidden = vias.length < 2;
+    $("#lgVia").innerHTML = vias.map(([k, n]) => `<label><input type="radio" name="lgvia" value="${k}" ${k === LG.via ? "checked" : ""}>${n}</label>`).join("");
+    $("#lgWhy").textContent = why || "Te mandamos un código de 6 números. Sin contraseñas.";
+    $("#lgStep1").hidden = false; $("#lgStep2").hidden = true; $("#lgMsg1").textContent = ""; $("#lgWeb").value = "";
+    viaInput(); $("#loginSheet").hidden = false; lock(true); setTimeout(() => $("#lgDest").focus(), 250);
+  }
+  function viaInput() {
+    const i = $("#lgDest"), me = load("cc_me", {}), sms = LG.via === "sms";
+    i.type = sms ? "tel" : "email"; i.inputMode = sms ? "tel" : "email"; i.autocomplete = sms ? "tel" : "email";
+    i.placeholder = sms ? "Tu móvil (ej. 612 345 678)" : "Tu correo (ej. ana@gmail.com)";
+    i.value = sms ? (me.tel || "") : "";
+  }
+  function againTimer(sec) {
+    const b = $("#lgAgain"); clearInterval(LG.timer); b.disabled = true;
+    const t0 = Date.now(); const f = () => { const l = sec - Math.floor((Date.now() - t0) / 1000); if (l <= 0) { clearInterval(LG.timer); b.disabled = false; b.textContent = "Reenviar código"; } else b.textContent = `Reenviar en ${l} s`; };
+    f(); LG.timer = setInterval(f, 1000);
+  }
+  async function sendCode(again) {
+    const msg = again ? $("#lgMsg2") : $("#lgMsg1"), btn = again ? $("#lgAgain") : $("#lgSend");
+    msg.className = "addr-msg"; msg.textContent = "";
+    if (!again) {
+      LG.dest = $("#lgDest").value.trim();
+      if (LG.via === "sms" ? LG.dest.replace(/\D/g, "").length < 9 : !/^\S+@\S+\.\S+$/.test(LG.dest)) { msg.className = "addr-msg no"; msg.textContent = LG.via === "sms" ? "Escribe tu móvil (9 números)." : "Escribe un correo válido."; return; }
+    }
+    btn.disabled = true; const txt = btn.textContent; btn.textContent = "Enviando…";
+    try {
+      const r = await api("POST", "/public/account/code", { via: LG.via, dest: LG.dest, web: $("#lgWeb").value, ms: Date.now() - LG.shown });
+      LG.nuevo = r.nuevo; $("#lgTo").textContent = r.masked;
+      $("#lgName").hidden = !r.nuevo; if (r.nuevo && !$("#lgName").value) $("#lgName").value = load("cc_me", {}).nombre || "";
+      $("#lgStep1").hidden = true; $("#lgStep2").hidden = false; $("#lgMsg2").className = "addr-msg" + (again ? " ok" : ""); $("#lgMsg2").textContent = again ? "✅ Código reenviado" : "";
+      $("#lgCode").value = ""; setTimeout(() => $("#lgCode").focus(), 100); againTimer(r.wait || 60);
+    } catch (e) { msg.className = "addr-msg no"; msg.textContent = e.message; btn.disabled = false; }
+    if (!again) btn.textContent = txt;
+  }
+  async function checkCode() {
+    const m = $("#lgMsg2"), code = $("#lgCode").value.replace(/\D/g, ""), name = $("#lgName").value.trim();
+    m.className = "addr-msg no";
+    if (code.length !== 6) { m.textContent = "El código tiene 6 números."; return; }
+    if (LG.nuevo && name.length < 2) { m.textContent = "Escribe tu nombre."; $("#lgName").focus(); return; }
+    const b = $("#lgOk"); b.disabled = true; b.textContent = "Comprobando…";
+    try {
+      const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name });
+      setCli({ token: r.token, ...r.cliente }); clearInterval(LG.timer); closeSheets();
+      toast(LG.nuevo ? `🎉 Cuenta creada. ¡Hola, ${r.cliente.nombre.split(" ")[0]}!` : `👋 Hola de nuevo, ${r.cliente.nombre.split(" ")[0]}`);
+      const after = LG.after; LG.after = null;
+      // En el pedido no se vuelve a pintar el formulario (se perdería lo escrito): se quita el aviso y se rellenan nombre y teléfono si están vacíos
+      const f = $("#coForm");
+      if (f) { const bx = $(".co-login"); if (bx) bx.remove(); if (!f.nombre.value.trim()) f.nombre.value = S.cli.nombre; if (!f.tel.value.trim() && S.cli.tel) f.tel.value = S.cli.tel; }
+      if (after) after(); else if (location.hash.startsWith("#/cuenta")) route_();
+    } catch (e) { m.textContent = e.message; }
+    b.disabled = false; b.textContent = "Entrar";
+  }
+  function viewAccount() {
+    if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>Entra con tu móvil o tu correo. Te mandamos un código, sin contraseñas.</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
+    const c = S.cli;
+    return `<div class="wrap acc-box"><h1>Hola, ${esc(c.nombre.split(" ")[0])} 👋</h1>
+      <div class="box"><h2>Tus datos</h2><form id="accF" class="f">
+        <input name="nombre" value="${esc(c.nombre)}" maxlength="80" placeholder="Nombre" aria-label="Nombre">
+        <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} <small>(verificado)</small></p>
+        <div><button class="btn dark">Guardar</button></div></form></div>
+      <div class="box"><h2>Tus pedidos</h2><div id="accOrders"><p class="muted">Cargando…</p></div></div>
+      <button class="ghost" data-act="logout">Cerrar sesión</button></div>`;
+  }
+  const ST_TXT = { nuevo: "Recibido", en_cocina: "En cocina", preparando: "Preparando", listo: "Listo", en_camino: "En camino", entregado: "Entregado", cancelado: "Cancelado" };
+  async function bindAccount() {
+    const f = $("#accF"); if (!f) return;
+    f.onsubmit = async e => { e.preventDefault(); try { const r = await api("PUT", "/public/account/me", { nombre: f.nombre.value.trim() }); setCli({ ...S.cli, ...r.cliente }); toast("✅ Guardado"); } catch (ex) { if (ex.status === 401) { setCli(null); route_(); } toast(ex.message); } };
+    try {
+      const r = await api("GET", "/public/account/me"); setCli({ ...S.cli, ...r.cliente });
+      const el = $("#accOrders"); if (!el) return;
+      el.innerHTML = r.pedidos.length ? r.pedidos.map(o => `<div class="acc-o"><div><b>Pedido ${esc(o.code)}</b><small>${esc(new Date(String(o.created_at).replace(" ", "T") + "Z").toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" }))} · ${esc(ST_TXT[o.status] || o.status)}</small></div><div><b>${eur(o.total)}</b> <button class="ghost" data-act="seeorder" data-t="${esc(o.token)}">Ver</button></div></div>`).join("")
+        : `<p class="muted">Aún no has hecho pedidos con tu cuenta.</p><a class="btn" href="#/">Pedir ahora</a>`;
+    } catch (ex) { if (ex.status === 401) { setCli(null); route_(); toast("Tu sesión ha caducado. Entra de nuevo."); } }
+  }
+  async function seeOrder(token) {
+    try {
+      const D = await api("GET", "/public/orders/" + token);
+      S.order = { live: true, token, n: D.code.replace("#", ""), created: Date.parse(String(D.created_at).replace(" ", "T") + "Z"), lines: D.lines, total: D.total, pago: D.pago };
+      save("cc_order", S.order); location.hash = "#/seguimiento";
+    } catch (e) { toast(e.message); }
+  }
+
   function viewTrack() {
     const o = S.order;
     if (!o) return `<div class="wrap empty-state"><div class="e">🛵</div><h2>Aún no tienes pedidos</h2><p>Cuando hagas uno, aquí verás cada paso y a tu repartidor en el mapa.</p><a class="btn" href="#/">Pedir ahora</a></div>`;
@@ -610,6 +712,7 @@
     if (view === "r") html = viewRest(arg);
     else if (view === "pedido") html = viewCheckout();
     else if (view === "seguimiento") html = viewTrack();
+    else if (view === "cuenta") html = viewAccount();
     else if (view === "nosotros") html = viewAbout();
     else if (view === "creditos") html = viewCredits();
     else if (view === "legal" || view === "privacidad") html = viewLegal(view);
@@ -621,10 +724,11 @@
     if (view === "r") bindRest();
     if (view === "pedido") bindCheckout();
     if (view === "seguimiento") startTrack();
+    if (view === "cuenta") bindAccount();
     if (!view || view === "") { bindHome(); startHero(); }
     paintCartBits();
     if (pendingScroll) { const el = document.getElementById(pendingScroll); pendingScroll = null; if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth" }), 60); }
-    document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "nosotros" ? "Sobre nosotros · " : view === "legal" ? "Aviso legal · " : view === "privacidad" ? "Privacidad · " : "") + "ComidaCerca";
+    document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "cuenta" ? "Tu cuenta · " : view === "nosotros" ? "Sobre nosotros · " : view === "legal" ? "Aviso legal · " : view === "privacidad" ? "Privacidad · " : "") + "ComidaCerca";
   }
   let pendingScroll = null;
 
@@ -701,6 +805,7 @@
       setAddr(cp, f.dir.value.trim());
       const pagoN = (PAGOS.find(p => p.id === f.pago.value) || {}).n || f.pago.value;
       if (LIVE) {
+        if (mustLogin()) return openLogin("Para evitar pedidos falsos, confirma tu móvil o tu correo con un código. Solo la primera vez.", () => f.requestSubmit());
         if (sending) return; sending = true;
         const btn = $("[data-act=submitco]"); if (btn) { btn.disabled = true; btn.textContent = "Enviando pedido…"; }
         try {
@@ -711,7 +816,10 @@
           save("cc_order", S.order);
           S.cart = []; S.coupon = null; save("cc_coupon", null); saveCart();
           location.hash = "#/seguimiento"; toast("🎉 ¡Pedido enviado!");
-        } catch (ex) { err(ex.message); if (btn) { btn.disabled = false; btn.textContent = `Hacer pedido · ${eur(t.total)}`; } }
+        } catch (ex) {
+          if (ex.status === 401) { setCli(null); openLogin(ex.message); }
+          err(ex.message); if (btn) { btn.disabled = false; btn.textContent = `Hacer pedido · ${eur(t.total)}`; }
+        }
         sending = false; return;
       }
       const cocina = cocinaDe(z);
@@ -801,6 +909,9 @@
     else if (a === "call") toast("📞 En la versión real podrás llamar o escribir a tu repartidor");
     else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); if (S.order?.live) api("POST", `/public/orders/${S.order.token}/rate`, { stars: +t.dataset.v }).catch(() => {}); toast("¡Gracias por tu valoración!"); $$(".stars button").forEach(b => (b.disabled = true)); }
     else if (a === "reorder") { S.order.lines.forEach(l => DISH[l.did] && addLine(l.did, l.opts || [], l.note || "", l.q)); location.hash = "#/pedido"; }
+    else if (a === "login") openLogin();
+    else if (a === "seeorder") seeOrder(t.dataset.t);
+    else if (a === "logout") { api("POST", "/public/account/logout").catch(() => {}); setCli(null); toast("Has cerrado sesión"); location.hash = "#/"; }
     else if (a === "soon") toast("📩 Pronto abriremos el formulario. ¡Gracias por tu interés!");
   });
   document.addEventListener("keydown", e => {
@@ -812,7 +923,13 @@
   $("#cartBtn").onclick = () => openDrawer(true);
   $("#cartbarBtn").onclick = () => openDrawer(true);
   $("#addrBtn").onclick = openAddr;
-  $("#loginBtn").onclick = () => toast("👤 Pronto podrás crear tu cuenta y guardar tus direcciones");
+  $("#loginBtn").onclick = () => { if (S.cli) location.hash = "#/cuenta"; else openLogin(); };
+  $("#lgVia").addEventListener("change", e => { LG.via = e.target.value; viaInput(); $("#lgMsg1").textContent = ""; $("#lgDest").focus(); });
+  $("#lgStep1").onsubmit = e => { e.preventDefault(); sendCode(false); };
+  $("#lgStep2").onsubmit = e => { e.preventDefault(); checkCode(); };
+  $("#lgAgain").onclick = () => sendCode(true);
+  $("#lgBack").onclick = () => { clearInterval(LG.timer); $("#lgStep2").hidden = true; $("#lgStep1").hidden = false; $("#lgSend").disabled = false; $("#lgDest").focus(); };
+  $("#lgCode").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); if (e.target.value.length === 6 && (!LG.nuevo || $("#lgName").value.trim().length >= 2)) checkCode(); });
   $("#addrForm").onsubmit = e => {
     e.preventDefault(); const cp = $("#addrCp").value.trim(), m = $("#addrMsg");
     if (!/^\d{5}$/.test(cp)) { m.className = "addr-msg no"; m.textContent = "Escribe un código postal de 5 números."; return; }
@@ -841,6 +958,6 @@
   window.addEventListener("pageshow", syncCart);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) syncCart(); });
   $("#year").textContent = new Date().getFullYear();
-  paintAddr();
+  paintAddr(); paintAcct();
   route_();
 })();

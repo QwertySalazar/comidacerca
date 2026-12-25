@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="image" href="img/hero.webp">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <input id="q" type="search" placeholder="Busca platos o restaurantes" autocomplete="off" aria-label="Buscar">
     <div class="s-res" id="sres" hidden></div>
   </div>
-  <button class="ghost hide-m" id="loginBtn">Entrar</button>
+  <button class="ghost acct" id="loginBtn" aria-label="Entrar o crear cuenta"><span aria-hidden="true">👤</span><b id="acctTxt">Entrar</b></button>
   <button class="cartbtn" id="cartBtn" aria-label="Ver tu pedido">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM5.2 4l.6 3H21l-2 8H7.4L4.6 2H1v2h3.2Z"/></svg>
     <span id="cartCount">0</span>
@@ -93,12 +93,35 @@
     </form>
   </div>
 </div>
+<div class="sheet" id="loginSheet" hidden>
+  <div class="sheet-card small" role="dialog" aria-modal="true" aria-labelledby="lgTitle">
+    <button class="x abs" data-close aria-label="Cerrar">✕</button>
+    <form id="lgStep1" class="addr-form" novalidate>
+      <h3 id="lgTitle">Entra o crea tu cuenta</h3>
+      <p class="muted" id="lgWhy">Te mandamos un código de 6 números. Sin contraseñas.</p>
+      <div class="seg lg-via" id="lgVia"></div>
+      <input id="lgDest" autocomplete="email" aria-label="Correo o móvil">
+      <input name="web" id="lgWeb" tabindex="-1" autocomplete="off" class="hp" aria-hidden="true">
+      <div class="addr-msg" id="lgMsg1"></div>
+      <button class="btn block" id="lgSend">Enviarme el código</button>
+    </form>
+    <form id="lgStep2" class="addr-form" novalidate hidden>
+      <h3>Escribe el código</h3>
+      <p class="muted">Te lo hemos enviado a <b id="lgTo"></b>. Caduca en 10 minutos.</p>
+      <input id="lgCode" class="lg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="Código de 6 números">
+      <input id="lgName" placeholder="Tu nombre" autocomplete="name" maxlength="80" aria-label="Tu nombre" hidden>
+      <div class="addr-msg" id="lgMsg2"></div>
+      <button class="btn block" id="lgOk">Entrar</button>
+      <div class="lg-links"><button type="button" class="linkb" id="lgBack">← Cambiar</button><button type="button" class="linkb" id="lgAgain" disabled>Reenviar</button></div>
+    </form>
+  </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="zonas.js?v=2"></script>
 <script src="data.js?v=2"></script>
 <script src="img/creditos.js?v=2"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

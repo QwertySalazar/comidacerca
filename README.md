@@ -26,6 +26,15 @@ La web pide `api/public/catalog`. Si responde, usa la base de datos; si da 404 (
 - Permisos: pedidos (central), cocina, reparto, carta, cocinas, ofertas, informes, usuarios, ajustes. El propietario los tiene todos; cada uno solo puede dar los permisos que tiene. Un usuario con cocina asignada solo ve los pedidos de esa cocina
 - Pago: al recibir el pedido (efectivo, datáfono o Bizum). No se piden ni guardan datos de tarjetas
 
+## Cuentas de clientes (anti-bots)
+- El cliente entra o se registra con su **móvil o correo**: le llega un código de 6 cifras (10 min, 5 intentos). Sin contraseñas. Sesión de 90 días
+- Código en `server/clientes.js`. Tablas `customers`, `customer_sessions`, `verify_codes` y columna `orders.customer_id` (se crean solas)
+- Ajustes → «Pedir solo con cuenta verificada» (por defecto activado). Si no hay ningún canal configurado, se puede pedir sin cuenta
+- Frenos: campo trampa oculto, mínimo 2 s en el formulario, 1 código por minuto y 5 por hora por destino, 8 por hora y 25 al día por IP, 8 fallos en 15 min por IP. SMS solo a móviles de España (+34 6/7) y tope diario
+- Correo: `MAIL_FROM` (ej. `ComidaCerca <no-reply@qwertyresto.xyz>`), se envía con `/usr/sbin/sendmail` del hosting (`SENDMAIL` para cambiar la ruta)
+- SMS (Twilio): `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`; `SMS_DAILY_MAX` (por defecto 150)
+- Pruebas locales: `DEV_CODES=1` escribe el código en la consola en vez de enviarlo (nunca en el servidor real). `DB_PORT` para otro puerto de BD
+
 ## Central, cocina y repartidores (panel)
 - **🗺️ Central y mapa** (permiso pedidos): bandeja de pedidos nuevos, mapa en vivo con cocinas, pedidos y repartidores. Sugiere la cocina más cercana y el repartidor (en turno, más cerca de la cocina y con menos pedidos); la central decide. Cambiar cocina, asignar / quitar repartidor, avanzar estado, cancelar, imprimir
 - **👩‍🍳 Pantalla de cocina** (permiso cocina, con su cocina asignada): solo ve lo que la central le manda; marca Preparando y Listo. Aviso sonoro, pantalla siempre encendida y mapa de repartidores

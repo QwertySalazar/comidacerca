@@ -28,6 +28,7 @@ const SCHEMA = [
     code_hash CHAR(64) NOT NULL, tries TINYINT NOT NULL DEFAULT 0, used TINYINT NOT NULL DEFAULT 0, sent TINYINT NOT NULL DEFAULT 1,
     ip VARCHAR(45), expires DATETIME NOT NULL, created_at DATETIME NOT NULL, INDEX(dest), INDEX(ip), INDEX(created_at))`,
   `ALTER TABLE orders ADD COLUMN customer_id INT NULL`,
+  `ALTER TABLE customer_sessions ADD COLUMN verified TINYINT NOT NULL DEFAULT 1`,
   `ALTER TABLE orders ADD INDEX (customer_id)`
 ];
 async function init() {
@@ -150,16 +151,42 @@ async function verifyCode(b, ip) {
     cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
   }
   await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
+  return { token: await newSession(cu.id, 1), cliente: pub(cu) };
+}
+async function newSession(cid, verified) {
   const token = crypto.randomBytes(32).toString("hex");
-  await q("INSERT INTO customer_sessions (token_hash, customer_id, expires) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)", [sha(token), cu.id, SESSION_DAYS]);
-  return { token, cliente: pub(cu) };
+  await q("INSERT INTO customer_sessions (token_hash, customer_id, expires, verified, created_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY, ?, UTC_TIMESTAMP())", [sha(token), cid, SESSION_DAYS, verified]);
+  return token;
+}
+
+// ---------- Registro rápido (temporal, sin código): nombre + móvil o correo.
+// Sigue frenando bots (campo trampa, tiempo mínimo y límite por IP). Como no se comprueba el destino,
+// esa sesión solo ve los pedidos que haga a partir de ese momento, no el historial anterior de la cuenta.
+const quickIp = new Map();
+async function quick(b, ip) {
+  if (b.web || !(+b.ms >= 2000)) throw bad("Inténtalo de nuevo en unos segundos");
+  const l = (quickIp.get(ip) || []).filter(t => Date.now() - t < 3600000);
+  if (l.length >= 10) throw new E(429, "Demasiados registros desde esta conexión. Prueba más tarde.");
+  const via = b.via === "sms" ? "sms" : "email", dest = normDest(via, b.dest), col = via === "email" ? "email" : "phone";
+  const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  if (name.length < 2) throw bad("Escribe tu nombre");
+  let cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
+  if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada.");
+  const nuevo = !cu;
+  if (!cu) {
+    try { await q(`INSERT INTO customers (${col}, name, created_at) VALUES (?, ?, UTC_TIMESTAMP())`, [dest, name]); } catch (e) { if (e.code !== "ER_DUP_ENTRY") throw e; }
+    cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
+  }
+  await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
+  l.push(Date.now()); quickIp.set(ip, l);
+  return { token: await newSession(cu.id, 0), cliente: pub(cu), nuevo };
 }
 
 const pub = c => ({ nombre: c.name, email: c.email || "", tel: c.phone ? c.phone.replace(/^\+34/, "") : "" });
 async function fromToken(token) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  return one("SELECT c.* FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = ? AND s.expires > UTC_TIMESTAMP() AND c.active = 1", [sha(token)]);
+  return one("SELECT c.*, s.verified AS s_verified, s.created_at AS s_created FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = ? AND s.expires > UTC_TIMESTAMP() AND c.active = 1", [sha(token)]);
 }
 async function logout(token) { if (token && /^[a-f0-9]{64}$/.test(token)) await q("DELETE FROM customer_sessions WHERE token_hash = ?", [sha(token)]); }
 
-module.exports = { E, init, channels, requestCode, verifyCode, fromToken, logout, pub };
+module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub };

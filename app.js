@@ -397,7 +397,7 @@
     const a = S.addr || {}, me = { ...(S.cli ? { nombre: S.cli.nombre, tel: S.cli.tel } : {}), ...load("cc_me", {}) };
     return `<div class="wrap co"><div>
       <a href="#/" class="muted">← Seguir pidiendo</a><h1 style="margin-top:10px">Finalizar pedido</h1>
-      ${CUENTA && !S.cli ? `<div class="co-login"><p>${CUENTA.obligatoria ? "🔒 <b>Para pedir, entra con tu móvil o correo.</b> Te mandamos un código." : "👤 Entra y guardamos tus datos para la próxima vez."}</p><button type="button" class="btn${CUENTA.obligatoria ? "" : " dark"}" data-act="login">Entrar</button></div>` : ""}
+      ${CUENTA && !S.cli ? `<div class="co-login"><p>${CUENTA.obligatoria ? (CUENTA.rapido ? "🔒 <b>Para pedir, entra con tu nombre y tu móvil o correo.</b>" : "🔒 <b>Para pedir, entra con tu móvil o correo.</b> Te mandamos un código.") : "👤 Entra y guardamos tus datos para la próxima vez."}</p><button type="button" class="btn${CUENTA.obligatoria ? "" : " dark"}" data-act="login">Entrar</button></div>` : ""}
       <form id="coForm" class="f" novalidate>
         <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
           <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
@@ -437,9 +437,11 @@
     if (!vias.some(v => v[0] === LG.via)) LG.via = vias[0][0];
     $("#lgVia").hidden = vias.length < 2;
     $("#lgVia").innerHTML = vias.map(([k, n]) => `<label><input type="radio" name="lgvia" value="${k}" ${k === LG.via ? "checked" : ""}>${n}</label>`).join("");
-    $("#lgWhy").textContent = why || "Te mandamos un código de 6 números. Sin contraseñas.";
+    $("#lgWhy").textContent = why || (CUENTA.rapido ? "Solo tu nombre y tu móvil o correo. Sin contraseñas." : "Te mandamos un código de 6 números. Sin contraseñas.");
+    $("#lgQName").hidden = !CUENTA.rapido; if (CUENTA.rapido && !$("#lgQName").value) $("#lgQName").value = load("cc_me", {}).nombre || "";
+    $("#lgSend").textContent = CUENTA.rapido ? "Entrar" : "Enviarme el código";
     $("#lgStep1").hidden = false; $("#lgStep2").hidden = true; $("#lgMsg1").textContent = ""; $("#lgWeb").value = "";
-    viaInput(); $("#loginSheet").hidden = false; lock(true); setTimeout(() => $("#lgDest").focus(), 250);
+    viaInput(); $("#loginSheet").hidden = false; lock(true); setTimeout(() => (CUENTA.rapido && !$("#lgQName").value ? $("#lgQName") : $("#lgDest")).focus(), 250);
   }
   function viaInput() {
     const i = $("#lgDest"), me = load("cc_me", {}), sms = LG.via === "sms";
@@ -459,6 +461,7 @@
       LG.dest = $("#lgDest").value.trim();
       if (LG.via === "sms" ? LG.dest.replace(/\D/g, "").length < 9 : !/^\S+@\S+\.\S+$/.test(LG.dest)) { msg.className = "addr-msg no"; msg.textContent = LG.via === "sms" ? "Escribe tu móvil (9 números)." : "Escribe un correo válido."; return; }
     }
+    if (CUENTA.rapido && !again) return quickLogin(msg, btn);
     btn.disabled = true; const txt = btn.textContent; btn.textContent = "Enviando…";
     try {
       const r = await api("POST", "/public/account/code", { via: LG.via, dest: LG.dest, web: $("#lgWeb").value, ms: Date.now() - LG.shown });
@@ -477,23 +480,37 @@
     const b = $("#lgOk"); b.disabled = true; b.textContent = "Comprobando…";
     try {
       const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name });
-      setCli({ token: r.token, ...r.cliente }); clearInterval(LG.timer); closeSheets();
-      toast(LG.nuevo ? `🎉 Cuenta creada. ¡Hola, ${r.cliente.nombre.split(" ")[0]}!` : `👋 Hola de nuevo, ${r.cliente.nombre.split(" ")[0]}`);
-      const after = LG.after; LG.after = null;
-      // En el pedido no se vuelve a pintar el formulario (se perdería lo escrito): se quita el aviso y se rellenan nombre y teléfono si están vacíos
-      const f = $("#coForm");
-      if (f) { const bx = $(".co-login"); if (bx) bx.remove(); if (!f.nombre.value.trim()) f.nombre.value = S.cli.nombre; if (!f.tel.value.trim() && S.cli.tel) f.tel.value = S.cli.tel; }
-      if (after) after(); else if (location.hash.startsWith("#/cuenta")) route_();
+      loggedIn(r);
     } catch (e) { m.textContent = e.message; }
     b.disabled = false; b.textContent = "Entrar";
   }
+  function loggedIn(r) {
+    setCli({ token: r.token, ...r.cliente }); clearInterval(LG.timer); closeSheets();
+    toast(LG.nuevo ? `🎉 Cuenta creada. ¡Hola, ${r.cliente.nombre.split(" ")[0]}!` : `👋 Hola de nuevo, ${r.cliente.nombre.split(" ")[0]}`);
+    const after = LG.after; LG.after = null;
+    // En el pedido no se vuelve a pintar el formulario (se perdería lo escrito): se quita el aviso y se rellenan nombre y teléfono si están vacíos
+    const f = $("#coForm");
+    if (f) { const bx = $(".co-login"); if (bx) bx.remove(); if (!f.nombre.value.trim()) f.nombre.value = S.cli.nombre; if (!f.tel.value.trim() && S.cli.tel) f.tel.value = S.cli.tel; }
+    if (after) after(); else if (location.hash.startsWith("#/cuenta")) route_();
+  }
+  // Registro rápido (temporal, sin código): nombre + móvil o correo
+  async function quickLogin(msg, btn) {
+    const name = $("#lgQName").value.trim();
+    if (name.length < 2) { msg.className = "addr-msg no"; msg.textContent = "Escribe tu nombre."; $("#lgQName").focus(); return; }
+    btn.disabled = true; btn.textContent = "Entrando…";
+    try {
+      const r = await api("POST", "/public/account/quick", { via: LG.via, dest: LG.dest, name, web: $("#lgWeb").value, ms: Date.now() - LG.shown });
+      LG.nuevo = r.nuevo; loggedIn(r);
+    } catch (e) { msg.className = "addr-msg no"; msg.textContent = e.message; }
+    btn.disabled = false; btn.textContent = "Entrar";
+  }
   function viewAccount() {
-    if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>Entra con tu móvil o tu correo. Te mandamos un código, sin contraseñas.</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
+    if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>${CUENTA && CUENTA.rapido ? "Entra con tu nombre y tu móvil o correo. Sin contraseñas." : "Entra con tu móvil o tu correo. Te mandamos un código, sin contraseñas."}</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
     const c = S.cli;
     return `<div class="wrap acc-box"><h1>Hola, ${esc(c.nombre.split(" ")[0])} 👋</h1>
       <div class="box"><h2>Tus datos</h2><form id="accF" class="f">
         <input name="nombre" value="${esc(c.nombre)}" maxlength="80" placeholder="Nombre" aria-label="Nombre">
-        <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} <small>(verificado)</small></p>
+        <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} ${CUENTA && CUENTA.rapido ? "" : "<small>(verificado)</small>"}</p>
         <div><button class="btn dark">Guardar</button></div></form></div>
       <div class="box"><h2>Tus pedidos</h2><div id="accOrders"><p class="muted">Cargando…</p></div></div>
       <button class="ghost" data-act="logout">Cerrar sesión</button></div>`;
@@ -805,7 +822,7 @@
       setAddr(cp, f.dir.value.trim());
       const pagoN = (PAGOS.find(p => p.id === f.pago.value) || {}).n || f.pago.value;
       if (LIVE) {
-        if (mustLogin()) return openLogin("Para evitar pedidos falsos, confirma tu móvil o tu correo con un código. Solo la primera vez.", () => f.requestSubmit());
+        if (mustLogin()) return openLogin(CUENTA.rapido ? "Para pedir, crea tu cuenta: solo tu nombre y tu móvil o correo." : "Para evitar pedidos falsos, confirma tu móvil o tu correo con un código. Solo la primera vez.", () => f.requestSubmit());
         if (sending) return; sending = true;
         const btn = $("[data-act=submitco]"); if (btn) { btn.disabled = true; btn.textContent = "Enviando pedido…"; }
         try {

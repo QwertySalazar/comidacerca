@@ -145,7 +145,7 @@ async function catalog() {
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
     settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
-      cuenta: { obligatoria: s.solo_cuenta === "1" && (C.channels().email || C.channels().sms), ...C.channels() } },
+      cuenta: s.registro_rapido === "1" ? { rapido: true, obligatoria: s.solo_cuenta === "1", email: true, sms: true } : { obligatoria: s.solo_cuenta === "1" && (C.channels().email || C.channels().sms), ...C.channels() } },
     restaurantes: brands.map(b => {
       let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
       const rt = rate[b.id];
@@ -178,7 +178,7 @@ async function createOrder(b, ip, cli) {
   const s = await db.settings();
   if (s.abierto !== "1") throw bad("Ahora mismo estamos cerrados. Vuelve más tarde.");
   // Anti-bots: con «solo con cuenta» activado hay que entrar con un código enviado al móvil o al correo
-  if (!cli && s.solo_cuenta === "1" && (C.channels().email || C.channels().sms)) throw new E(401, "Para pedir, entra con tu móvil o tu correo. Te mandamos un código.");
+  if (!cli && s.solo_cuenta === "1" && (s.registro_rapido === "1" || C.channels().email || C.channels().sms)) throw new E(401, "Para pedir, entra con tu móvil o tu correo. Te mandamos un código.");
   const lim = orderLimit.get(ip) || []; const recent = lim.filter(t => Date.now() - t < 10 * 60000);
   if (recent.length >= 5) throw new E(429, "Demasiados pedidos seguidos. Espera unos minutos.");
   const customer = str(b.nombre, 80, true, "Nombre");
@@ -436,11 +436,16 @@ async function route(req, res) {
     const ip = ipOf(req), key = "cli|" + ip; if (A.tooMany(key)) throw new E(429, "Demasiados intentos. Espera 15 minutos.");
     try { const r = await C.verifyCode(await body(), ip); A.ok(key); return send(res, 200, r); } catch (e) { if (e.code === 400) A.fail(key); throw e; }
   }
+  if (p === "/public/account/quick" && M === "POST") {
+    if ((await db.settings()).registro_rapido !== "1") throw new E(403, "Ahora hay que entrar con un código");
+    return send(res, 200, await C.quick(await body(), ipOf(req)));
+  }
   if (p === "/public/account/logout" && M === "POST") { await C.logout(clientToken(req)); return send(res, 200, { ok: true }); }
   if (p === "/public/account/me") {
     const cli = await C.fromToken(clientToken(req)); if (!cli) throw new E(401, "Entra de nuevo");
     if (M === "PUT") { const b = await body(); const n = str(b.nombre, 80, true, "Nombre"); await q("UPDATE customers SET name = ? WHERE id = ?", [n, cli.id]); cli.name = n; }
-    const os = await q("SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 15", [cli.id]);
+    // Sesión sin código (registro rápido): solo los pedidos hechos desde que entró
+    const os = await q(`SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ? ${cli.s_verified ? "" : "AND created_at >= ?"} ORDER BY id DESC LIMIT 15`, cli.s_verified ? [cli.id] : [cli.id, cli.s_created]);
     return send(res, 200, { cliente: C.pub(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })) });
   }
   if (seg[0] === "public" && seg[1] === "orders" && seg[2] && M === "GET" && !seg[3]) return send(res, 200, await publicOrder(seg[2]));
@@ -516,7 +521,7 @@ async function route(req, res) {
     const val = {
       nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), email: () => str(b.email, 120, false, "Email"),
       ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })), segunda_pct: () => String(Math.round(num(b.segunda_pct || 0, "Descuento 2ª unidad", { min: 0, max: 90 }))),
-      horario: () => str(b.horario, 120, false, "Horario"), solo_cuenta: () => String(bool(b.solo_cuenta)), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
+      horario: () => str(b.horario, 120, false, "Horario"), solo_cuenta: () => String(bool(b.solo_cuenta)), registro_rapido: () => String(bool(b.registro_rapido)), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
       legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad")
     };
     for (const k of Object.keys(val)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);

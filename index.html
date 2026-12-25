@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ComidaCerca · Comida a domicilio cerca de ti</title>
+<meta name="description" content="ComidaCerca: pide comida a domicilio. Cocinamos en la cocina más cercana a tu casa y sigues a tu repartidor en vivo.">
+<meta name="theme-color" content="#e8452c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E📍%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+
+<div class="aviso">🛠️ Web en preparación · la carta y los precios son de ejemplo</div>
+
+<header class="top">
+  <a class="logo" href="#inicio"><span class="pin">📍</span>Comida<b>Cerca</b></a>
+  <nav class="nav">
+    <a href="#carta">Carta</a>
+    <a href="#como">Cómo funciona</a>
+    <a href="#nosotros">Nosotros</a>
+    <a href="#zonas">Zonas</a>
+  </nav>
+  <button class="cartbtn" id="openCart" aria-label="Ver pedido">🛒 <span id="cartCount">0</span></button>
+</header>
+
+<main>
+<section class="hero" id="inicio">
+  <div class="hero-txt">
+    <h1>Comida rica,<br><span>cerca de ti.</span></h1>
+    <p>Preparamos tu pedido en la cocina más cercana a tu casa. Llega antes y más caliente, y sigues a tu repartidor en el mapa.</p>
+    <form class="cpbox" id="cpForm">
+      <input id="cpInput" inputmode="numeric" maxlength="5" placeholder="Tu código postal" aria-label="Código postal">
+      <button>¿Llegáis?</button>
+    </form>
+    <div class="cpres" id="cpRes"></div>
+  </div>
+  <div class="hero-art" aria-hidden="true">
+    <div class="plate">🍔</div>
+    <div class="float f1">🍕</div><div class="float f2">🥗</div><div class="float f3">🛵</div>
+  </div>
+</section>
+
+<section class="como" id="como">
+  <h2>Así de fácil</h2>
+  <div class="steps">
+    <div class="step"><i>1</i><b>Elige</b><p>Escoge tus platos de la carta y haz el pedido.</p></div>
+    <div class="step"><i>2</i><b>Cocinamos cerca</b><p>Lo prepara la cocina que tienes más cerca.</p></div>
+    <div class="step"><i>3</i><b>Síguelo en vivo</b><p>Te mandamos un enlace para ver por dónde va tu repartidor.</p></div>
+  </div>
+</section>
+
+<section class="carta" id="carta">
+  <h2>Nuestra carta</h2>
+  <div class="chips" id="chips"></div>
+  <div id="menu"></div>
+</section>
+
+<section class="nosotros" id="nosotros">
+  <div class="nos-txt">
+    <h2>Sobre nosotros</h2>
+    <p>En ComidaCerca creemos que la comida a domicilio tiene que llegar como recién hecha. Por eso no cocinamos en un solo sitio: tenemos varias cocinas repartidas por la ciudad y tu pedido sale siempre de la más cercana.</p>
+    <p>Nuestro equipo de cocina y nuestros repartidores trabajan coordinados desde una central que vigila cada pedido de principio a fin. Tú solo tienes que abrir la puerta.</p>
+  </div>
+  <div class="stats">
+    <div><b>3</b><span>cocinas en Madrid</span></div>
+    <div><b>+90</b><span>códigos postales</span></div>
+    <div><b>📍</b><span>seguimiento en vivo</span></div>
+  </div>
+</section>
+
+<section class="zonas" id="zonas">
+  <h2>Dónde repartimos</h2>
+  <div class="ciudades" id="ciudades"></div>
+  <p class="prox">🌍 Pronto en más ciudades. ¿Quieres ComidaCerca en la tuya? Escríbenos.</p>
+</section>
+
+<section class="faq">
+  <h2>Preguntas frecuentes</h2>
+  <details><summary>¿Cuánto tarda mi pedido?</summary><p>Normalmente entre 30 y 45 minutos, según la hora y la distancia.</p></details>
+  <details><summary>¿Cómo puedo pagar?</summary><p>En efectivo, con tarjeta al repartidor o por Bizum.</p></details>
+  <details><summary>¿Puedo seguir mi pedido?</summary><p>Sí. Al hacer el pedido recibes un enlace para ver en qué paso está y, cuando sale, dónde va tu repartidor.</p></details>
+  <details><summary>¿Tenéis opciones vegetarianas?</summary><p>Sí, en la carta encontrarás platos vegetarianos.</p></details>
+</section>
+</main>
+
+<footer class="pie">
+  <a class="logo" href="#inicio"><span class="pin">📍</span>Comida<b>Cerca</b></a>
+  <p>Comida a domicilio cerca de ti · Madrid</p>
+  <p class="small">© <span id="year"></span> ComidaCerca</p>
+</footer>
+
+<!-- Pedido -->
+<div class="veil" id="veil"></div>
+<aside class="drawer" id="drawer" aria-label="Tu pedido">
+  <div class="dr-head"><h3>Tu pedido</h3><button class="x" id="closeCart" aria-label="Cerrar">✕</button></div>
+  <div class="dr-body">
+    <div id="cartList"></div>
+    <div class="totals" id="totals"></div>
+    <form id="checkout" class="checkout" hidden>
+      <h4>Datos de entrega</h4>
+      <input name="nombre" placeholder="Nombre" required autocomplete="name">
+      <input name="tel" placeholder="Teléfono" required inputmode="tel" autocomplete="tel">
+      <input name="dir" placeholder="Calle y número" required autocomplete="street-address">
+      <div class="row2">
+        <input name="piso" placeholder="Piso / puerta">
+        <input name="cp" placeholder="C. postal" required inputmode="numeric" maxlength="5" autocomplete="postal-code">
+      </div>
+      <textarea name="notas" rows="2" placeholder="Notas (alergias, timbre...)"></textarea>
+      <h4>Pago</h4>
+      <div class="pay">
+        <label><input type="radio" name="pago" value="Efectivo" checked> 💶 Efectivo</label>
+        <label><input type="radio" name="pago" value="Tarjeta" > 💳 Tarjeta</label>
+        <label><input type="radio" name="pago" value="Bizum"> 📱 Bizum</label>
+      </div>
+      <div class="err" id="err"></div>
+      <button class="go">Hacer pedido</button>
+    </form>
+  </div>
+</aside>
+
+<div class="modal" id="done" hidden>
+  <div class="card">
+    <div class="big">🎉</div>
+    <h3>¡Pedido recibido!</h3>
+    <p id="doneTxt"></p>
+    <p class="demo">Versión de prueba: este pedido todavía no se envía a la cocina.</p>
+    <button id="doneOk">Vale</button>
+  </div>
+</div>
+
+<script src="zonas.js?v=1"></script>
+<script src="menu.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

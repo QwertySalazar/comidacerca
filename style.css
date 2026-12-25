@@ -473,3 +473,15 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
 .rate.new{background:var(--r3);color:var(--r2);border-radius:6px;padding:0 .4rem;font-size:.8rem}
 .closed-note{margin-top:.6rem;background:#fff6e0;color:#7a5200;border-radius:12px;padding:.55rem .8rem;font-size:.9rem;font-weight:600;max-width:520px}
 .legal p{line-height:1.6;max-width:760px}
+/* Ventas extra: sugerencias y 2ª unidad */
+.seg-nudge{display:block;margin-top:6px;border:1px dashed var(--r);background:#fff4f0;color:var(--r);font-weight:700;font-size:.78rem;border-radius:99px;padding:.3rem .7rem;cursor:pointer}
+.seg-tip{background:#fff4f0;color:#b3361f;border-radius:12px;padding:.6rem .8rem;font-size:.86rem;margin:14px 0 4px}
+.sug{margin:12px 0 4px}
+.sug>b{font-size:.92rem}
+.sug-row{display:flex;gap:10px;overflow-x:auto;padding:8px 2px 6px;scrollbar-width:none}
+.sug-row::-webkit-scrollbar{display:none}
+.sug-i{flex:0 0 104px;display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;padding:6px;cursor:pointer;font:inherit}
+.sug-i img{width:100%;height:66px;object-fit:cover;border-radius:8px;background:var(--soft)}
+.sug-i span{font-size:.76rem;font-weight:600;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:1.8em}
+.sug-i em{font-style:normal;font-size:.78rem;font-weight:700;color:var(--r)}
+.sug-c img{width:38px;height:38px;object-fit:cover;border-radius:8px;flex:0 0 38px}

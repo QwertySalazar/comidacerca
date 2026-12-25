@@ -142,7 +142,7 @@ async function catalog() {
   const Z = {}; zones.forEach(z => (Z[z.cp] = [z.muni, z.lat, z.lon]));
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
-    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad },
+    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad },
     restaurantes: brands.map(b => {
       let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
       const rt = rate[b.id];
@@ -154,6 +154,20 @@ async function catalog() {
     cocinas: kitchens.filter(k => k.lat != null && k.lon != null).map(k => ({ n: k.name, lat: k.lat, lon: k.lon })),
     zonas: Z
   };
+}
+
+// "Lleva otro y ahorra": por cada 2 unidades del mismo plato, una sale con segunda_pct % de descuento (la más barata).
+// No aplica a bebidas, extras/salsas ni a platos 2x1. La misma regla está en app.js (segundaDesc).
+const RX_BEB = /bebida|refresco|cerveza|licor|vino/i;
+function segundaDesc(lines, D, pct) {
+  pct = Math.max(0, Math.min(90, +pct || 0)); if (!pct) return 0;
+  const by = {};
+  for (const l of lines) {
+    const d = D[parseInt(l.did.slice(1))]; const sec = d.section || "";
+    if (d.tag === "2x1" || RX_BEB.test(sec) || /extra|salsa/i.test(sec)) continue;
+    const g = (by[l.did] = by[l.did] || { n: 0, min: Infinity }); g.n += l.q; g.min = Math.min(g.min, l.unit);
+  }
+  return r2(Object.values(by).reduce((a, g) => a + Math.floor(g.n / 2) * g.min * pct / 100, 0));
 }
 
 const orderLimit = new Map();
@@ -203,7 +217,7 @@ async function createOrder(b, ip) {
   const delivery = envioGratis && sub >= envioGratis ? 0 : Math.max(...brandsIn.map(x => +x.envio));
   const service = +s.servicio || 0;
   const cup = b.cupon ? await couponCheck(b.cupon, sub) : null;
-  const discount = cup ? cup.desc : 0;
+  const discount = r2((cup ? cup.desc : 0) + segundaDesc(lines, D, s.segunda_pct));
   const total = r2(Math.max(0, sub + delivery + service - discount + tip));
   let kitchen = await one("SELECT * FROM kitchens WHERE id = ? AND active = 1", [zone.kitchen_id]);
   if (!kitchen) {
@@ -480,7 +494,7 @@ async function route(req, res) {
     const b = await body();
     const val = {
       nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), email: () => str(b.email, 120, false, "Email"),
-      ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })),
+      ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })), segunda_pct: () => String(Math.round(num(b.segunda_pct || 0, "Descuento 2ª unidad", { min: 0, max: 90 }))),
       horario: () => str(b.horario, 120, false, "Horario"), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
       legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad")
     };

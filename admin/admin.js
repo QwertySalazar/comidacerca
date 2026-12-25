@@ -489,6 +489,7 @@
       </div></div>
       <div class="card"><h2>Pedidos y pagos</h2><div class="mb" style="padding:0">
         <div class="frow"><label>Envío gratis desde (€)<span class="help">0 = nunca gratis</span><input name="envio_gratis" type="number" step="0.01" min="0" value="${esc(s.envio_gratis)}"></label><label>Gastos de gestión por pedido (€)<input name="servicio" type="number" step="0.01" min="0" value="${esc(s.servicio)}"></label></div>
+        <div class="frow"><label>Descuento en la 2ª unidad (%)<span class="help">«Lleva otro y ahorra». 0 = desactivado. No se aplica a bebidas, extras ni platos 2x1</span><input name="segunda_pct" type="number" step="1" min="0" max="90" value="${esc(s.segunda_pct ?? 0)}"></label></div>
         <div><label>Formas de pago aceptadas<span class="help">El cobro se hace al entregar (datáfono, Bizum o efectivo).</span></label><div class="checks">${Object.entries(META.pays).map(([k, n]) => `<label><input type="checkbox" name="pagos" value="${k}" ${pagos.includes(k) ? "checked" : ""}>${esc(n)}</label>`).join("")}</div></div>
       </div></div>
       <div class="card"><h2>Textos legales</h2><div class="mb" style="padding:0">
@@ -499,7 +500,7 @@
       ${st && !st.counts.brands && !st.counts.kitchens ? `<div class="card" style="margin-top:20px"><h2>Datos de ejemplo</h2><p class="muted">Carga 3 cocinas, 91 códigos postales de Madrid, 6 marcas con sus platos y fotos, ofertas y cupones para ver la tienda funcionando. Luego puedes editarlo o borrarlo todo. Solo funciona con la tienda vacía.</p><button class="btn dark" id="demoB">Cargar datos de ejemplo</button></div>` : ""}`;
     $("#setF").onsubmit = async e => {
       e.preventDefault(); const f = e.target;
-      const v = { abierto: f.abierto.checked, nombre: f.nombre.value, ciudad: f.ciudad.value, telefono: f.telefono.value, email: f.email.value, horario: f.horario.value, aviso: f.aviso.value, envio_gratis: f.envio_gratis.value, servicio: f.servicio.value, pagos: $$("input[name=pagos]:checked", f).map(i => i.value), legal_aviso: f.legal_aviso.value, legal_privacidad: f.legal_privacidad.value };
+      const v = { abierto: f.abierto.checked, nombre: f.nombre.value, ciudad: f.ciudad.value, telefono: f.telefono.value, email: f.email.value, horario: f.horario.value, aviso: f.aviso.value, envio_gratis: f.envio_gratis.value, servicio: f.servicio.value, segunda_pct: f.segunda_pct.value, pagos: $$("input[name=pagos]:checked", f).map(i => i.value), legal_aviso: f.legal_aviso.value, legal_privacidad: f.legal_privacidad.value };
       if (!v.pagos.length) { $("#sErr").textContent = "Marca al menos una forma de pago"; return; }
       try { await api("PUT", "/admin/settings", v); $("#sErr").textContent = ""; toast("✅ Ajustes guardados"); } catch (er) { $("#sErr").textContent = er.message; }
     };

@@ -71,7 +71,7 @@ const SCHEMA = [
 
 const DEFAULTS = {
   nombre: "ComidaCerca", abierto: "1", telefono: "", email: "", ciudad: "Madrid",
-  envio_gratis: "25", servicio: "0.49", horario: "Todos los días de 12:00 a 00:00",
+  envio_gratis: "25", servicio: "0.49", segunda_pct: "20", horario: "Todos los días de 12:00 a 00:00",
   pagos: JSON.stringify(["efectivo", "tarjeta", "bizum"]), aviso: "Versión de prueba", legal_aviso: "", legal_privacidad: ""
 };
 

@@ -71,8 +71,30 @@
   // ---------- Carrito
   const lineUnit = l => DISH[l.did].d.p + l.opts.reduce((a, o) => a + (o.p || 0), 0);
   const cartCount = () => S.cart.reduce((a, l) => a + l.qty, 0);
+  // Ventas extra: "lleva otro y ahorra" (2ª unidad con descuento) y sugerencias de bebidas y complementos.
+  // La misma regla está en el servidor (server/app.js, segundaDesc): si se cambia aquí, cambiarla allí.
+  const SEG = Math.max(0, Math.min(90, +SET.segunda_pct || 0));
+  const RX_BEB = /bebida|refresco|cerveza|licor|vino/i, RX_SIDE = /complement|entrante|compartir|acompa|sides|extra|salsa/i;
+  const segOk = d => SEG > 0 && d.tag !== "2x1" && !RX_BEB.test(d.sec || "") && !/extra|salsa/i.test(d.sec || "");
+  function segundaDesc() {
+    const by = {};
+    S.cart.forEach(l => { const d = DISH[l.did].d; if (!segOk(d)) return; const g = (by[l.did] = by[l.did] || { n: 0, min: Infinity }); g.n += l.qty; g.min = Math.min(g.min, lineUnit(l)); });
+    return Math.round(Object.values(by).reduce((a, g) => a + Math.floor(g.n / 2) * g.min * SEG / 100, 0) * 100) / 100;
+  }
+  // Hasta n sugerencias de los mismos restaurantes: bebidas y complementos sin opciones obligatorias que aún no están en el pedido
+  function sugerencias(rids, n, sinDid) {
+    const enCarro = new Set(S.cart.map(l => l.did));
+    const pool = REST.filter(r => rids.includes(r.id)).flatMap(r => r.platos)
+      .filter(d => d.id !== sinDid && !enCarro.has(d.id) && (RX_BEB.test(d.sec || "") || RX_SIDE.test(d.sec || "")) && !(d.op || []).some(g => g.req) && d.tag !== "2x1");
+    const beb = pool.filter(d => RX_BEB.test(d.sec)).sort((a, b) => b.pop - a.pop), side = pool.filter(d => !RX_BEB.test(d.sec)).sort((a, b) => b.pop - a.pop || a.p - b.p);
+    const out = [];
+    while (out.length < n && (beb.length || side.length)) { if (side.length) out.push(side.shift()); if (out.length < n && beb.length) out.push(beb.shift()); }
+    return out;
+  }
+  const esExtra = d => RX_BEB.test(d.sec || "") || RX_SIDE.test(d.sec || "");
   function totals(tip = 0) {
     const sub = S.cart.reduce((a, l) => a + lineUnit(l) * l.qty, 0);
+    const seg = segundaDesc();
     const rs = [...new Set(S.cart.map(l => DISH[l.did].r.id))].map(R);
     const envioBase = rs.length ? Math.max(...rs.map(r => r.envio)) : 0;
     const envio = ENVIO.gratisDesde && sub >= ENVIO.gratisDesde ? 0 : envioBase;
@@ -81,16 +103,16 @@
     const c = S.coupon && CUPONES[S.coupon];
     if (c && sub >= c.min) desc = c.v ? Math.min(sub, c.v) : Math.round(sub * c.pct) / 100;
     const serv = sub ? ENVIO.servicio : 0;
-    return { sub, envio, envioBase, serv, desc, tip, minimo, rs, total: Math.max(0, sub + envio + serv - desc + tip) };
+    return { sub, envio, envioBase, serv, desc, seg, tip, minimo, rs, total: Math.max(0, sub + envio + serv - desc - seg + tip) };
   }
   function saveCart() { save("cc_cart2", S.cart); paintCartBits(); }
-  function addLine(did, opts = [], note = "", qty = 1) {
+  function addLine(did, opts = [], note = "", qty = 1, quiet = false) {
     const key = did + "|" + opts.map(o => o.n).join(",") + "|" + note;
     const ex = S.cart.find(l => l.key === key);
     if (ex) ex.qty += qty; else S.cart.push({ key, did, opts, note, qty });
     saveCart();
     const b = $("#cartBtn"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump");
-    toast(`✅ ${DISH[did].d.n} añadido`);
+    if (!quiet) toast(`✅ ${DISH[did].d.n} añadido`);
   }
   function changeQty(key, d) {
     const l = S.cart.find(x => x.key === key); if (!l) return;
@@ -103,17 +125,21 @@
     const lines = S.cart.map(l => { const { r, d } = DISH[l.did]; return `
       <div class="cl"><img src="${img(d.img)}" alt="" loading="lazy"><div class="cl-t"><b>${esc(d.n)}</b>
       <small class="from">${esc(r.nombre)}</small>${l.opts.length ? `<small>${l.opts.map(o => esc(o.n)).join(" · ")}</small>` : ""}${l.note ? `<small>📝 ${esc(l.note)}</small>` : ""}
-      <div class="qty"><button data-act="qty" data-k="${esc(l.key)}" data-v="-1" aria-label="Quitar uno">${l.qty === 1 ? "🗑" : "−"}</button><b>${l.qty}</b><button data-act="qty" data-k="${esc(l.key)}" data-v="1" aria-label="Añadir uno">+</button></div></div>
+      <div class="qty"><button data-act="qty" data-k="${esc(l.key)}" data-v="-1" aria-label="Quitar uno">${l.qty === 1 ? "🗑" : "−"}</button><b>${l.qty}</b><button data-act="qty" data-k="${esc(l.key)}" data-v="1" aria-label="Añadir uno">+</button></div>
+      ${segOk(d) && S.cart.filter(x => x.did === l.did).reduce((a, x) => a + x.qty, 0) % 2 === 1 && S.cart.find(x => x.did === l.did) === l ? `<button class="seg-nudge" data-act="qty" data-k="${esc(l.key)}" data-v="1">➕ Añade otro y ahorra ${eur(lineUnit(l) * SEG / 100)}</button>` : ""}</div>
       <span class="cl-p">${eur(lineUnit(l) * l.qty)}</span></div>`; }).join("");
+    const sug = opts.sug === false ? [] : sugerencias(t.rs.map(r => r.id), 6);
+    const sugH = sug.length ? `<div class="sug"><b>¿Te apetece algo más?</b><div class="sug-row">${sug.map(d => `<button class="sug-i" data-act="quick" data-d="${d.id}"><img src="${img(d.img)}" alt="" loading="lazy"><span>${esc(d.n)}</span><em>+ ${eur(d.p)}</em></button>`).join("")}</div></div>` : "";
     const falta = ENVIO.gratisDesde - t.sub;
     const prog = !ENVIO.gratisDesde ? "" : falta > 0
       ? `<div class="progress">Te faltan <b>${eur(falta)}</b> para el envío gratis<div class="bar"><i style="width:${Math.min(100, t.sub / ENVIO.gratisDesde * 100)}%"></i></div></div>`
       : `<div class="progress done">🎉 ¡Tienes envío gratis!<div class="bar"><i style="width:100%"></i></div></div>`;
     const mix = t.rs.length > 1 ? `<div class="mix">✨ Pides a ${t.rs.length} restaurantes y pagas <b>un solo envío</b>: todo sale de la misma cocina.</div>` : "";
-    return `${lines}${mix}${prog}
+    return `${lines}${sugH}${mix}${prog}
       <div class="sum"><div><span>Productos</span><span>${eur(t.sub)}</span></div>
       <div><span>Envío</span><span>${t.envio ? eur(t.envio) : '<span class="free">Gratis</span>'}</span></div>
       <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>
+      ${t.seg ? `<div class="disc"><span>2ª unidad −${SEG} %</span><span>−${eur(t.seg)}</span></div>` : ""}
       ${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
       <div class="tot"><span>Total</span><span>${eur(t.total)}</span></div></div>
       ${opts.btn !== false ? `<button class="btn block" data-act="checkout" style="margin-top:14px" ${t.sub < t.minimo ? "disabled" : ""}>${t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Ir a pagar · ${eur(t.total)}`}</button>` : ""}`;
@@ -298,7 +324,7 @@
     const t = totals(tip);
     return `<h3>Resumen</h3>${S.cart.map(l => { const { r, d } = DISH[l.did]; return `<div class="cl"><img src="${img(d.img)}" alt=""><div class="cl-t"><b>${l.qty}× ${esc(d.n)}</b><small class="from">${esc(r.nombre)}</small>${l.opts.length ? `<small>${l.opts.map(o => esc(o.n)).join(" · ")}</small>` : ""}</div><span class="cl-p">${eur(lineUnit(l) * l.qty)}</span></div>`; }).join("")}
       <div class="sum"><div><span>Productos</span><span>${eur(t.sub)}</span></div><div><span>Envío</span><span>${t.envio ? eur(t.envio) : '<span class="free">Gratis</span>'}</span></div>
-      <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
+      <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>${t.seg ? `<div class="disc"><span>2ª unidad −${SEG} %</span><span>−${eur(t.seg)}</span></div>` : ""}${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
       ${t.tip ? `<div><span>Propina repartidor</span><span>${eur(t.tip)}</span></div>` : ""}<div class="tot"><span>Total</span><span>${eur(t.total)}</span></div></div>
       <div class="co-err" id="coErr"></div>
       <button type="button" class="btn block" data-act="submitco" ${t.sub < t.minimo || SET.abierto === false ? "disabled" : ""}>${SET.abierto === false ? "Ahora estamos cerrados" : t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Hacer pedido · ${eur(t.total)}`}</button>
@@ -378,7 +404,7 @@
   // ---------- Modal de plato
   let cur = null;
   function openDish(did) {
-    const { r, d } = DISH[did]; cur = { did, sel: {}, qty: 1 };
+    const { r, d } = DISH[did]; cur = { did, sel: {}, qty: 1, sug: esExtra(d) ? [] : sugerencias([r.id], 3, did) };
     (d.op || []).forEach((g, gi) => { cur.sel[gi] = g.tipo === "uno" && g.req ? [0] : g.tipo === "uno" ? [0] : []; });
     const card = $("#dishCard");
     card.innerHTML = `<button class="x abs" data-close aria-label="Cerrar">✕</button><div class="d-scroll">
@@ -386,10 +412,13 @@
       <div class="d-body"><h3>${esc(d.n)}</h3><div class="from">${esc(r.nombre)}</div><p class="desc">${esc(d.d)}</p>${d.tag ? `<span class="tag${/Veg/.test(d.tag) ? " v" : ""}" style="margin-top:.5rem">${esc(d.tag)}</span>` : ""}<div class="pr">${eur(d.p)}</div>
       ${(d.op || []).map((g, gi) => `<div class="opt" data-g="${gi}"><div class="opt-h"><b>${esc(g.t)}</b><small class="${g.req ? "req ok" : ""}">${g.req ? "Obligatorio" : g.tipo === "varios" ? `Hasta ${g.max}` : "Opcional"}</small></div>
         ${g.items.map((it, ii) => `<label class="choice"><input type="${g.tipo === "uno" ? "radio" : "checkbox"}" name="g${gi}" value="${ii}" ${cur.sel[gi].includes(ii) ? "checked" : ""}><span>${esc(it.n)}</span>${it.p ? `<em>+${eur(it.p)}</em>` : ""}</label>`).join("")}</div>`).join("")}
+      ${segOk(d) ? `<div class="seg-tip">🔥 <b>Lleva otro y ahorra:</b> la 2ª unidad sale un ${SEG} % más barata</div>` : ""}
+      ${cur.sug.length ? `<div class="opt sug-opt"><div class="opt-h"><b>Acompáñalo con</b><small>Opcional</small></div>${cur.sug.map(s => `<label class="choice sug-c"><input type="checkbox" name="sug" value="${s.id}"><img src="${img(s.img)}" alt=""><span>${esc(s.n)}</span><em>+${eur(s.p)}</em></label>`).join("")}</div>` : ""}
       <div class="opt"><div class="opt-h"><b>¿Algo que debamos saber?</b><small>Opcional</small></div><textarea class="note" id="dNote" maxlength="140" placeholder="Ej.: sin cebolla, alergia a frutos secos..."></textarea></div>
       </div></div>
       <div class="d-foot"><div class="qty"><button data-act="dq" data-v="-1" aria-label="Menos">−</button><b id="dQty">1</b><button data-act="dq" data-v="1" aria-label="Más">+</button></div><button class="btn" data-act="dadd"><span>Añadir</span><span id="dPrice">${eur(d.p)}</span></button></div>`;
     $("#dish").hidden = false; lock(true);
+    card.querySelectorAll("input[name=sug]").forEach(i => i.addEventListener("change", dishPrice));
     card.querySelectorAll(".opt[data-g] input").forEach(inp => inp.addEventListener("change", () => {
       const gi = +inp.closest(".opt").dataset.g, g = d.op[gi];
       let v = $$(`input[name=g${gi}]:checked`, card).map(x => +x.value);
@@ -400,7 +429,12 @@
   }
   function dishOpts() { const d = DISH[cur.did].d; return (d.op || []).flatMap((g, gi) => cur.sel[gi].map(ii => g.items[ii]).filter(it => !(g.tipo === "uno" && !g.req && ii0(g, it)))); }
   const ii0 = (g, it) => g.items.indexOf(it) === 0 && !it.p; // "Sin salsa" / "Sin bebida" no se guarda
-  function dishPrice() { const d = DISH[cur.did].d; const u = d.p + dishOpts().reduce((a, o) => a + (o.p || 0), 0); $("#dPrice").textContent = eur(u * cur.qty); $("#dQty").textContent = cur.qty; }
+  function dishPrice() {
+    const d = DISH[cur.did].d; const u = d.p + dishOpts().reduce((a, o) => a + (o.p || 0), 0);
+    const ahorro = segOk(d) ? Math.floor(cur.qty / 2) * u * SEG / 100 : 0;
+    const extra = $$("input[name=sug]:checked", $("#dishCard")).reduce((a, i) => a + DISH[i.value].d.p, 0);
+    $("#dPrice").textContent = eur(u * cur.qty - ahorro + extra); $("#dQty").textContent = cur.qty;
+  }
 
   // ---------- Seguimiento
   let trTimer = null, map = null, rider = null, route = null;
@@ -657,7 +691,11 @@
       const d = DISH[cur.did].d, card = $("#dishCard");
       const miss = (d.op || []).findIndex((g, gi) => g.req && !cur.sel[gi].length);
       if (miss >= 0) { const o = $(`.opt[data-g="${miss}"]`, card); o.classList.remove("shake"); void o.offsetWidth; o.classList.add("shake"); o.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
-      addLine(cur.did, dishOpts().map(o => ({ n: o.n, p: o.p || 0 })), $("#dNote").value.trim(), cur.qty); closeSheets();
+      const extras = $$("input[name=sug]:checked", card).map(i => i.value);
+      addLine(cur.did, dishOpts().map(o => ({ n: o.n, p: o.p || 0 })), $("#dNote").value.trim(), cur.qty);
+      extras.forEach(id => addLine(id, [], "", 1, true));
+      if (extras.length) toast(`✅ ${DISH[cur.did].d.n} + ${extras.length} más añadido${extras.length > 1 ? "s" : ""}`);
+      closeSheets();
     }
     else if (a === "coupon") {
       const inp = $("#cupon"), m = $("#cupMsg");

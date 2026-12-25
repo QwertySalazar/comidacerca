@@ -828,6 +828,18 @@
     if (a.dataset.t === "buscar") { e.preventDefault(); const sb = $("#searchBox"); sb.classList.toggle("open"); if (sb.classList.contains("open")) { window.scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => q.focus(), 200); } }
   });
   window.addEventListener("hashchange", route_);
+  // Carrito igual en todas las pestañas: si se hace el pedido en una, las demás se vacían (y no vuelven a guardar el carrito viejo)
+  function syncCart() {
+    const c = load("cc_cart2", []).filter(l => DISH[l.did]);
+    S.order = load("cc_order", null); S.coupon = load("cc_coupon", null);
+    if (JSON.stringify(c) === JSON.stringify(S.cart)) return;
+    S.cart = c; paintCartBits();
+    if (!c.length && $("#drawer").classList.contains("on")) openDrawer(false);
+    if (location.hash.startsWith("#/pedido")) route_();
+  }
+  window.addEventListener("storage", e => { if (!e.key || ["cc_cart2", "cc_order", "cc_coupon"].includes(e.key)) syncCart(); });
+  window.addEventListener("pageshow", syncCart);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) syncCart(); });
   $("#year").textContent = new Date().getFullYear();
   paintAddr();
   route_();

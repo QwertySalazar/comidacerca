@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Documentos · ComidaCerca</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Poppins;src:url(../fonts/Poppins-ExtraBold.ttf);font-weight:800}
+:root{--r:#e8452c;--r2:#c7351f;--ink:#1d1a17;--mut:#736b66;--line:#ece6e1;--soft:#f7f4f1;--bg:#faf8f6}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:var(--ink);padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+header img{height:32px;display:block}
+header a{color:#fff;font-weight:600;text-decoration:none;font-size:.9rem}
+main{max-width:1100px;margin:0 auto;padding:24px 18px 60px}
+h1,h2{font-family:Poppins,system-ui,sans-serif;font-weight:800;letter-spacing:-.02em;margin:0}
+h1{font-size:1.7rem}
+.sub{color:var(--mut);margin:.3em 0 1.4em}
+.doc{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:14px}
+.doc-h{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.ico{width:52px;height:52px;border-radius:14px;background:#fff1ec;display:grid;place-items:center;font-size:1.6rem;flex:none}
+.doc-h div{flex:1;min-width:200px}
+.doc h2{font-size:1.15rem}
+.doc p{margin:.2em 0 0;color:var(--mut);font-size:.92rem}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--r);color:#fff;border-radius:12px;padding:.65rem 1.1rem;font-weight:700;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--r2)}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.ghost:hover{background:var(--soft)}
+iframe{width:100%;height:78vh;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+@media (max-width:700px){iframe{display:none}}
+</style>
+</head>
+<body>
+<header><img src="../marca/logo-blanco.svg" alt="ComidaCerca"><a href="../admin/">← Volver al panel</a></header>
+<main>
+  <h1>Documentos</h1>
+  <p class="sub">Míralos aquí o descárgalos en PDF.</p>
+
+  <section class="doc">
+    <div class="doc-h">
+      <div class="ico">📘</div>
+      <div><h2>Así funciona el sistema, paso a paso</h2>
+        <p>Un pedido completo con capturas: cliente, central, cocina y repartidor. 22 páginas · PDF · 3,9 MB · datos de ejemplo.</p></div>
+      <div class="btns">
+        <a class="btn ghost" href="ComidaCerca_sistema_paso_a_paso.pdf" target="_blank" rel="noopener">👁️ Ver</a>
+        <a class="btn" href="ComidaCerca_sistema_paso_a_paso.pdf" download>⬇️ Descargar</a>
+      </div>
+    </div>
+    <iframe src="ComidaCerca_sistema_paso_a_paso.pdf#view=FitH" title="Así funciona el sistema, paso a paso" loading="lazy"></iframe>
+  </section>
+</main>
+</body>
+</html>

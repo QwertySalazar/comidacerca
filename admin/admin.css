@@ -43,7 +43,7 @@ textarea{resize:vertical;min-height:80px}
 .me{border-top:1px solid #36302b;padding:12px 8px 0;font-size:.88rem}
 .me b{display:block;color:#fff}
 .me small{color:#a39b95}
-.me .row{display:flex;gap:6px;margin-top:8px}
+.me .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .me button{background:#2c2723;border:0;color:#e8e2dd;border-radius:8px;padding:.35rem .6rem;font-size:.8rem}
 .main{min-width:0;display:flex;flex-direction:column}
 .bar{position:sticky;top:0;z-index:20;background:rgba(250,248,246,.95);backdrop-filter:blur(8px);display:flex;align-items:center;gap:12px;padding:14px 26px;border-bottom:1px solid var(--line)}

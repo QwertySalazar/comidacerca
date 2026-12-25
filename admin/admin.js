@@ -76,7 +76,7 @@
   function paintNav() {
     const cur = (location.hash.split("/")[1] || "");
     $("#nav").innerHTML = PAGES.filter(p => p.sep || p.ok()).filter((p, i, a) => !p.sep || (i > 0 && !a[i - 1].sep && a.slice(i + 1).some(x => !x.sep))).map(p => p.sep ? '<div class="sep"></div>' : `<a href="#/${p.id}" class="${cur === p.id ? "on" : ""}"><i>${p.i}</i>${p.n}${p.id === "pedidos" ? '<b id="navNew" hidden>0</b>' : ""}</a>`).join("");
-    $("#me").innerHTML = `<b>${esc(me.name)}</b><small>${esc(me.role || (me.is_owner ? "Propietario" : "Empleado"))}${me.kitchen_id && META ? " · " + esc((META.kitchens.find(k => k.id === me.kitchen_id) || {}).name || "") : ""}</small><div class="row"><a href="../" target="_blank"><button>Ver web ↗</button></a><button id="logoutBtn">Salir</button></div>`;
+    $("#me").innerHTML = `<b>${esc(me.name)}</b><small>${esc(me.role || (me.is_owner ? "Propietario" : "Empleado"))}${me.kitchen_id && META ? " · " + esc((META.kitchens.find(k => k.id === me.kitchen_id) || {}).name || "") : ""}</small><div class="row"><a href="../" target="_blank"><button>Ver web ↗</button></a><a href="../docs/" target="_blank"><button>📄 Documentos</button></a><button id="logoutBtn">Salir</button></div>`;
     $("#logoutBtn").onclick = () => logout();
   }
   async function start() {

@@ -344,6 +344,14 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
 .addr-form input:focus,.f input:focus,.f textarea:focus,.f select:focus{border-color:var(--ink)}
 .addr-msg{min-height:1.3rem;font-weight:600;font-size:.92rem}
 .addr-msg.ok{color:var(--ok)}.addr-msg.no{color:var(--r2)}
+.locbtn{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;border:1.5px solid var(--r);background:var(--r3);color:var(--r2);border-radius:12px;padding:.8rem 1rem;font-weight:700;transition:background .15s}
+.locbtn:hover{background:#ffe4da}.locbtn:disabled{opacity:.7;cursor:progress}
+.or{display:flex;align-items:center;gap:.7rem;color:var(--mut);font-size:.8rem}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.filled{animation:filled 1.6s ease}
+@keyframes filled{0%,40%{background:#fff4d6;border-color:var(--gold)}}
+.hero-loc{display:inline-flex;margin-top:.7rem;border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:999px;padding:.45rem .95rem;font-weight:600;font-size:.9rem;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.hero-loc:hover{background:rgba(255,255,255,.24)}.hero-loc:disabled{opacity:.75}
+.hero.intro .hero-loc.hl{animation-delay:.68s}
 
 /* Checkout */
 .co{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:28px;align-items:start;padding:28px 0 40px}

@@ -226,8 +226,11 @@ async function createOrder(b, ip) {
     kitchen = zone.lat != null ? ks.filter(k => k.lat != null).sort((a, c) => km(zone, a) - km(zone, c))[0] || ks[0] : ks[0];
   }
   const token = crypto.randomBytes(16).toString("hex");
-  const g = await geocode(address, cp, zone.muni, zone);
-  const lat = g ? g.lat : zone.lat, lon = g ? g.lon : zone.lon, geoOk = g ? (g.exact ? 2 : 1) : 0; // 2 = portal exacto, 1 = calle, 0 = centro del CP
+  // Si el cliente compartió su ubicación (y está cerca de su CP) se usa ese punto exacto: geo_ok 3
+  const gLat = Number(b.lat), gLon = Number(b.lon);
+  const gps = b.lat != null && b.lon != null && Number.isFinite(gLat) && Number.isFinite(gLon) && inArea(gLat, gLon) && (zone.lat == null || km(zone, { lat: gLat, lon: gLon }) < 6);
+  const g = gps ? { lat: gLat, lon: gLon } : await geocode(address, cp, zone.muni, zone);
+  const lat = g ? g.lat : zone.lat, lon = g ? g.lon : zone.lon, geoOk = gps ? 3 : g ? (g.exact ? 2 : 1) : 0; // 3 = ubicación del cliente, 2 = portal exacto, 1 = calle, 0 = centro del CP
   const etaMax = Math.max(...brandsIn.map(x => +x.t_max || 35));
   const r = await q(`INSERT INTO orders (token, status, kitchen_id, customer, phone, address, floor, cp, muni, lat, lon, geo_ok, notes, when_txt, pay_method, change_for, items, subtotal, delivery, service, discount, tip, total, coupon, eta_max, ip, created_at)
     VALUES (?, 'nuevo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,

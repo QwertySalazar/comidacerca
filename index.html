@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="image" href="img/hero.webp">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 
@@ -82,8 +82,10 @@
   <div class="sheet-card small" role="dialog" aria-modal="true">
     <button class="x abs" data-close aria-label="Cerrar">✕</button>
     <h3>¿Dónde te lo llevamos?</h3>
-    <p class="muted">Escribe tu código postal para ver los restaurantes que llegan a tu casa.</p>
+    <p class="muted">Comparte tu ubicación y rellenamos la dirección por ti. Solo tienes que revisarla.</p>
     <form id="addrForm" class="addr-form">
+      <button type="button" class="locbtn" data-act="locate" data-to="sheet">📍 Usar mi ubicación actual</button>
+      <div class="or"><span>o escríbela</span></div>
       <input id="addrCp" inputmode="numeric" maxlength="5" placeholder="Código postal (ej. 28020)" aria-label="Código postal">
       <input id="addrStreet" placeholder="Calle y número (opcional)" aria-label="Calle y número" autocomplete="street-address">
       <div class="addr-msg" id="addrMsg"></div>
@@ -97,6 +99,6 @@
 <script src="zonas.js?v=2"></script>
 <script src="data.js?v=2"></script>
 <script src="img/creditos.js?v=2"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

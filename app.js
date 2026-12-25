@@ -169,10 +169,35 @@
     $("#addrCp").value = S.addr?.cp || ""; $("#addrStreet").value = S.addr?.street || ""; $("#addrMsg").textContent = ""; $("#addrMsg").className = "addr-msg";
     setTimeout(() => $("#addrCp").focus(), 50);
   }
-  function setAddr(cp, street = "") {
+  function setAddr(cp, street = "", gps) {
     const z = zonaDe(cp); if (!z) return null;
-    S.addr = { cp, street, ...z }; save("cc_addr", S.addr); paintAddr(); return z;
+    if (gps === undefined && S.addr && S.addr.gps && S.addr.gps.cp === cp && S.addr.gps.street === street) gps = S.addr.gps;
+    S.addr = { cp, street, ...z, ...(gps ? { gps } : {}) }; save("cc_addr", S.addr); paintAddr(); return z;
   }
+
+  // ---------- «Usar mi ubicación»: GPS del móvil + dirección con CartoCiudad (IGN, gratis). El cliente solo corrige si hace falta.
+  const TITLE_LOW = new Set(["de", "del", "la", "las", "el", "los", "y", "e", "a"]);
+  const titulo = s => String(s || "").toLowerCase().split(/\s+/).map((w, i) => i && TITLE_LOW.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  function locateMe(btn) {
+    const txt = btn ? btn.innerHTML : "";
+    if (btn) { btn.disabled = true; btn.innerHTML = "📍 Buscando tu ubicación…"; }
+    const end = () => { if (btn) { btn.disabled = false; btn.innerHTML = txt; } };
+    return new Promise((ok, ko) => {
+      if (!navigator.geolocation) return ko(new Error("Tu navegador no permite compartir la ubicación. Escribe la dirección a mano."));
+      navigator.geolocation.getCurrentPosition(ok, e => ko(new Error(e.code === 1 ? "No has dado permiso para usar tu ubicación. Actívalo en el navegador o escribe la dirección a mano." : "No hemos podido saber dónde estás. Inténtalo otra vez o escribe la dirección a mano.")),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    }).then(async p => {
+      const { latitude: lat, longitude: lon, accuracy: acc } = p.coords;
+      const r = await fetch(`https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode?lon=${lon}&lat=${lat}`).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (!r || !r.address) throw new Error("Te hemos encontrado, pero no sabemos el nombre de la calle. Escríbela a mano, por favor.");
+      const street = (r.tip_via ? titulo(r.tip_via) + " " : "") + titulo(r.address) + (r.portalNumber && !r.noNumber ? ", " + r.portalNumber : "");
+      const cp = String(r.postalCode || "");
+      // Si la señal es muy imprecisa (más de 150 m) no se manda el punto: se usará la dirección escrita
+      return { street, cp, muni: r.muni, acc: Math.round(acc), gps: acc <= 150 ? { lat: +lat.toFixed(6), lon: +lon.toFixed(6), street, cp } : null };
+    }).finally(end);
+  }
+  const locMsg = l => l.acc > 150 ? `⚠️ Tu ubicación es poco precisa (±${l.acc} m). Revisa bien la calle y el número.` : "✅ Te hemos encontrado. Revisa la calle y el número y corrígelos si hace falta.";
+  function flash(...els) { els.forEach(el => { if (!el) return; el.classList.remove("filled"); void el.offsetWidth; el.classList.add("filled"); }); }
 
   // ---------- Vistas
   const stars = r => !r.rating ? `<span class="rate new">Nuevo</span>` : `<span class="rate">${r.rating.toFixed(1).replace(".", ",")}</span> <span class="muted">(${r.opiniones > 999 ? (r.opiniones / 1000).toFixed(1).replace(".", ",") + " mil" : r.opiniones})</span>`;
@@ -229,6 +254,7 @@
         <h1><span class="hl">Comida rica,</span> <em class="hl">cerca de ti.</em></h1>
         <p class="hl">Tus restaurantes favoritos, cocinados en la cocina más cercana a tu casa. Llega antes, llega caliente y lo sigues en el mapa.</p>
         <form class="hero-form hl" id="heroForm"><label>📍<input id="heroCp" inputmode="numeric" maxlength="5" placeholder="Tu código postal" value="${esc(S.addr?.cp || "")}" aria-label="Código postal"></label><button class="btn">Ver restaurantes</button></form>
+        <button type="button" class="hero-loc hl" data-act="locate" data-to="hero">📍 Usar mi ubicación</button>
         ${closed}<div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
         <div class="hero-badges hl"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span>${REST.length > 1 ? `<span>🍽️ ${REST.length} restaurantes, un solo envío</span>` : ""}</div>
       </div>
@@ -369,7 +395,9 @@
       <form id="coForm" class="f" novalidate>
         <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
           <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
+          <button type="button" class="locbtn" data-act="locate" data-to="co">📍 Usar mi ubicación actual</button>
           <input name="dir" placeholder="Calle y número" autocomplete="street-address" value="${esc(a.street || me.dir || "")}" required>
+          <div class="addr-msg" id="coLoc"></div>
           <div class="row"><input name="piso" placeholder="Piso, puerta, escalera" value="${esc(me.piso || "")}"><input name="cp" placeholder="Código postal" inputmode="numeric" maxlength="5" autocomplete="postal-code" value="${esc(a.cp || "")}" required></div>
           <textarea name="notas" rows="2" placeholder="Indicaciones para el repartidor (timbre, portal...)"></textarea>
           <label class="l">¿Cuándo?</label>
@@ -600,6 +628,28 @@
   }
   let pendingScroll = null;
 
+  async function doLocate(btn) {
+    const to = btn.dataset.to;
+    const msgEl = to === "co" ? $("#coLoc") : to === "hero" ? $("#heroMsg") : $("#addrMsg");
+    const say = (cls, m) => { if (msgEl) { msgEl.className = (to === "hero" ? "hero-msg " : "addr-msg ") + cls; msgEl.textContent = m; } };
+    say("", "");
+    let l; try { l = await locateMe(btn); } catch (e) { return say("no", e.message); }
+    const z = zonaDe(l.cp);
+    if (z) setAddr(l.cp, l.street, l.gps);
+    if (to === "co") {
+      const f = $("#coForm"); if (!f) return;
+      f.dir.value = l.street; f.cp.value = l.cp; flash(f.dir, f.cp);
+      say(z ? (l.acc > 150 ? "" : "ok") : "no", z ? locMsg(l) : `📍 ${l.street}, ${l.cp}: aún no repartimos en ese código postal.`);
+      if (z) f.dir.focus();
+    } else if (to === "hero") {
+      const i = $("#heroCp"); if (i) i.value = l.cp;
+      if (!z) return say("no", `😔 Estás en ${l.cp} y aún no llegamos ahí. ¡Pronto!`);
+      toast(`📍 ${l.street}`); route_(); setTimeout(() => { const r = $("#rests"); if (r) r.scrollIntoView({ behavior: "smooth" }); }, 80);
+    } else {
+      $("#addrCp").value = l.cp; $("#addrStreet").value = l.street; flash($("#addrCp"), $("#addrStreet"));
+      say(z ? (l.acc > 150 ? "" : "ok") : "no", z ? locMsg(l) : `😔 Estás en ${l.cp} y aún no llegamos ahí. Estamos creciendo, ¡pronto!`);
+    }
+  }
   function bindHome() {
     $("#sort").value = S.f.sort;
     $("#sort").onchange = e => { S.f.sort = e.target.value; $("#grid").innerHTML = restGridHTML(); };
@@ -656,7 +706,7 @@
         try {
           const r = await api("POST", "/public/orders", { nombre: f.nombre.value.trim(), tel: f.tel.value.trim(), dir: f.dir.value.trim(), piso: f.piso.value.trim(), cp, notas: f.notas.value.trim(),
             cuando: f.cuando.value === "prog" ? f.hora.value : "ya", pago: f.pago.value, cambio: f.cambio ? f.cambio.value.trim() : "", tip, cupon: S.coupon || "",
-            items: S.cart.map(l => ({ did: l.did, qty: l.qty, opts: l.opts.map(o => o.n), note: l.note })) });
+            items: S.cart.map(l => ({ did: l.did, qty: l.qty, opts: l.opts.map(o => o.n), note: l.note })), ...(S.addr && S.addr.gps ? { lat: S.addr.gps.lat, lon: S.addr.gps.lon } : {}) });
           S.order = { live: true, token: r.token, n: r.code.replace("#", ""), created: Date.now(), lines: S.cart.map(l => ({ q: l.qty, n: DISH[l.did].d.n, t: lineUnit(l) * l.qty, did: l.did, opts: l.opts, note: l.note })), total: r.total, pago: pagoN };
           save("cc_order", S.order);
           S.cart = []; S.coupon = null; save("cc_coupon", null); saveCart();
@@ -709,6 +759,7 @@
     else if (a === "quick") { const { d } = DISH[t.dataset.d]; if ((d.op || []).some(g => g.req)) openDish(d.id); else addLine(d.id); }
     else if (a === "fav") { const id = t.dataset.r; S.favs.has(id) ? S.favs.delete(id) : S.favs.add(id); save("cc_favs", [...S.favs]); t.classList.toggle("on"); t.textContent = S.favs.has(id) ? "♥" : "♡"; toast(S.favs.has(id) ? "♥ Guardado en favoritos" : "Quitado de favoritos"); }
     else if (a === "cat") { S.f.cat = S.f.cat === t.dataset.c ? null : t.dataset.c; route_(); $("#rests").scrollIntoView({ behavior: "smooth" }); }
+    else if (a === "locate") doLocate(t);
     else if (a === "heroGo") { heroGo(+t.dataset.v); startHero(); }
     else if (a === "chip") { const f = t.dataset.f; S.f.chips.has(f) ? S.f.chips.delete(f) : S.f.chips.add(f); t.classList.toggle("on"); $("#grid").innerHTML = restGridHTML(); }
     else if (a === "clearf") { S.f.cat = null; S.f.chips.clear(); route_(); $("#rests").scrollIntoView(); }

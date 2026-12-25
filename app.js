@@ -1,114 +1,597 @@
 (() => {
-  const $ = s => document.querySelector(s);
-  const eur = n => n.toFixed(2).replace(".", ",") + " €";
-  const ZONAS = window.CC_ZONAS, MENU = window.CC_MENU, ENVIO = window.CC_ENVIO;
-  const ITEMS = {};
-  MENU.forEach(c => c.items.forEach(i => (ITEMS[i.id] = i)));
+  "use strict";
+  // ---------- Utilidades
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const eur = n => (Math.round(n * 100) / 100).toFixed(2).replace(".", ",") + " €";
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const img = n => `img/${n}.webp`;
+  const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
+  const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const km = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b.lat - a.lat) * t, dLo = (b.lon - a.lon) * t; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
 
-  // ---- Zona por código postal
-  function zonaDe(cp) {
-    for (const ciudad in ZONAS) if (ZONAS[ciudad][cp]) return { ciudad, muni: ZONAS[ciudad][cp] };
-    return null;
+  const REST = window.CC_RESTAURANTES, CATS = window.CC_CATEGORIAS, PROMOS = window.CC_PROMOS, COCINAS = window.CC_COCINAS;
+  const ENVIO = window.CC_ENVIO, CUPONES = window.CC_CUPONES, ZONAS = window.CC_ZONAS;
+  const DISH = {};
+  REST.forEach(r => r.platos.forEach(d => (DISH[d.id] = { r, d })));
+  const R = id => REST.find(r => r.id === id);
+  const mono = r => r.nombre.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
+  const ESTADOS = [
+    { n: "Nuevo", i: "🧾", d: "Hemos recibido tu pedido" },
+    { n: "En cocina", i: "🏠", d: "La cocina más cercana lo ha aceptado" },
+    { n: "Preparando", i: "👩‍🍳", d: "Lo están cocinando ahora" },
+    { n: "Listo", i: "🛍️", d: "Bien cerrado y esperando al repartidor" },
+    { n: "En camino", i: "🛵", d: "Tu repartidor va hacia tu casa" },
+    { n: "Entregado", i: "🎉", d: "¡Que aproveche!" }
+  ];
+  const DEMO_T = [0, 6, 16, 34, 46, 106]; // segundos de la simulación para cada estado
+
+  // ---------- Estado
+  const S = {
+    addr: load("cc_addr", null),
+    cart: load("cc_cart2", []),
+    favs: new Set(load("cc_favs", [])),
+    coupon: load("cc_coupon", null),
+    order: load("cc_order", null),
+    f: { cat: null, chips: new Set(), sort: "rec" }
+  };
+  S.cart = S.cart.filter(l => DISH[l.did]);
+  const zonaDe = cp => { for (const c in ZONAS) if (ZONAS[c][cp]) { const [muni, lat, lon] = ZONAS[c][cp]; return { ciudad: c, muni, lat, lon }; } return null; };
+  const cocinaDe = a => a ? COCINAS.map(k => ({ ...k, d: km(a, k) })).sort((x, y) => x.d - y.d)[0] : null;
+  const etaDe = r => { const k = cocinaDe(S.addr); const extra = k ? Math.min(12, Math.round(k.d * 1.6)) : 0; return [r.tiempo[0] + extra, r.tiempo[1] + extra]; };
+
+  // ---------- Carrito
+  const lineUnit = l => DISH[l.did].d.p + l.opts.reduce((a, o) => a + (o.p || 0), 0);
+  const cartCount = () => S.cart.reduce((a, l) => a + l.qty, 0);
+  function totals(tip = 0) {
+    const sub = S.cart.reduce((a, l) => a + lineUnit(l) * l.qty, 0);
+    const rs = [...new Set(S.cart.map(l => DISH[l.did].r.id))].map(R);
+    const envioBase = rs.length ? Math.max(...rs.map(r => r.envio)) : 0;
+    const envio = sub >= ENVIO.gratisDesde ? 0 : envioBase;
+    const minimo = rs.length ? Math.max(...rs.map(r => r.minimo)) : 0;
+    let desc = 0;
+    const c = S.coupon && CUPONES[S.coupon];
+    if (c && sub >= c.min) desc = c.v ? c.v : Math.round(sub * c.pct) / 100;
+    const serv = sub ? ENVIO.servicio : 0;
+    return { sub, envio, envioBase, serv, desc, tip, minimo, rs, total: Math.max(0, sub + envio + serv - desc + tip) };
   }
-  $("#cpForm").addEventListener("submit", e => {
-    e.preventDefault();
-    const cp = $("#cpInput").value.trim(), r = $("#cpRes");
-    if (!/^\d{5}$/.test(cp)) { r.className = "cpres no"; r.textContent = "Escribe un código postal de 5 números."; return; }
-    const z = zonaDe(cp);
-    if (z) { r.className = "cpres ok"; r.textContent = `✅ ¡Sí llegamos a ${cp} (${z.muni})! Elige tus platos.`; localStorage.setItem("cc_cp", cp); $("#checkout").cp.value = cp; }
-    else { r.className = "cpres no"; r.textContent = `😔 Aún no llegamos a ${cp}. Estamos creciendo, ¡pronto!`; }
-  });
-
-  // ---- Carta
-  const chips = $("#chips"), menu = $("#menu");
-  const slug = s => "cat-" + s.toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
-  chips.innerHTML = MENU.map((c, i) => `<button data-t="${slug(c.cat)}" class="${i ? "" : "on"}">${c.cat}</button>`).join("");
-  menu.innerHTML = MENU.map(c => `
-    <div class="cat" id="${slug(c.cat)}"><h3>${c.cat}</h3><div class="grid">
-    ${c.items.map(i => `
-      <div class="dish"><div class="em">${i.e}</div><div class="info">
-        <b>${i.n}${i.tag ? `<span class="tag">${i.tag}</span>` : ""}</b>
-        <p>${i.d}</p>
-        <div class="foot"><span class="price">${eur(i.p)}</span><button class="add" data-id="${i.id}" aria-label="Añadir ${i.n}">+</button></div>
-      </div></div>`).join("")}
-    </div></div>`).join("");
-  chips.addEventListener("click", e => {
-    const b = e.target.closest("button"); if (!b) return;
-    document.getElementById(b.dataset.t).scrollIntoView({ behavior: "smooth" });
-  });
-  const obs = new IntersectionObserver(es => es.forEach(en => {
-    if (!en.isIntersecting) return;
-    chips.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.t === en.target.id));
-  }), { rootMargin: "-40% 0px -55% 0px" });
-  document.querySelectorAll(".cat").forEach(c => obs.observe(c));
-
-  // ---- Zonas
-  $("#ciudades").innerHTML = Object.keys(ZONAS).map(ciudad => {
-    const munis = [...new Set(Object.values(ZONAS[ciudad]))];
-    return `<div class="ciudad"><h3>📍 ${ciudad}</h3><div class="munis">${munis.map(m => `<span>${m}</span>`).join("")}</div></div>`;
-  }).join("");
-
-  // ---- Pedido
-  let cart = {};
-  try { cart = JSON.parse(localStorage.getItem("cc_cart")) || {}; } catch (e) {}
-  for (const id in cart) if (!ITEMS[id]) delete cart[id];
-  const save = () => localStorage.setItem("cc_cart", JSON.stringify(cart));
-  const count = () => Object.values(cart).reduce((a, b) => a + b, 0);
-  const subtotal = () => Object.entries(cart).reduce((a, [id, q]) => a + ITEMS[id].p * q, 0);
-  const envio = s => (s >= ENVIO.gratisDesde ? 0 : ENVIO.coste);
-
-  function render() {
-    $("#cartCount").textContent = count();
-    const ids = Object.keys(cart);
-    $("#checkout").hidden = !ids.length;
-    if (!ids.length) { $("#cartList").innerHTML = `<div class="empty">🛒<br>Tu pedido está vacío.<br>Añade algo rico de la carta.</div>`; $("#totals").innerHTML = ""; return; }
-    $("#cartList").innerHTML = ids.map(id => { const i = ITEMS[id], q = cart[id]; return `
-      <div class="line"><span>${i.e}</span><div class="ln">${i.n}<br><small>${eur(i.p * q)}</small></div>
-      <div class="qty"><button data-m="${id}">−</button><b>${q}</b><button data-p="${id}">+</button></div></div>`; }).join("");
-    const s = subtotal(), env = envio(s), falta = ENVIO.gratisDesde - s;
-    $("#totals").innerHTML = `
-      <div><span>Subtotal</span><span>${eur(s)}</span></div>
-      <div><span>Envío</span><span>${env ? eur(env) : "Gratis"}</span></div>
-      ${falta > 0 ? `<span class="hint">Te faltan ${eur(falta)} para el envío gratis</span>` : ""}
-      <div class="tot"><span>Total</span><span>${eur(s + env)}</span></div>`;
-    const go = $(".go");
-    go.disabled = s < ENVIO.minimo;
-    go.textContent = s < ENVIO.minimo ? `Pedido mínimo ${eur(ENVIO.minimo)}` : `Hacer pedido · ${eur(s + env)}`;
+  function saveCart() { save("cc_cart2", S.cart); paintCartBits(); }
+  function addLine(did, opts = [], note = "", qty = 1) {
+    const key = did + "|" + opts.map(o => o.n).join(",") + "|" + note;
+    const ex = S.cart.find(l => l.key === key);
+    if (ex) ex.qty += qty; else S.cart.push({ key, did, opts, note, qty });
+    saveCart();
+    const b = $("#cartBtn"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump");
+    toast(`✅ ${DISH[did].d.n} añadido`);
   }
-  function add(id, d) {
-    cart[id] = (cart[id] || 0) + d;
-    if (cart[id] <= 0) delete cart[id];
-    save(); render();
-    if (d > 0) { const b = $("#openCart"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); }
+  function changeQty(key, d) {
+    const l = S.cart.find(x => x.key === key); if (!l) return;
+    l.qty += d; if (l.qty <= 0) S.cart = S.cart.filter(x => x !== l);
+    saveCart();
   }
-  menu.addEventListener("click", e => { const b = e.target.closest(".add"); if (b) add(b.dataset.id, 1); });
-  $("#cartList").addEventListener("click", e => {
-    const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.p) add(b.dataset.p, 1); else if (b.dataset.m) add(b.dataset.m, -1);
+  function cartHTML(opts = {}) {
+    if (!S.cart.length) return `<div class="cart-empty"><div class="ce-i">🛍️</div><b>Tu pedido está vacío</b><p>Añade platos de cualquier restaurante: los juntamos en un solo envío.</p></div>`;
+    const t = totals();
+    const lines = S.cart.map(l => { const { r, d } = DISH[l.did]; return `
+      <div class="cl"><img src="${img(d.img)}" alt="" loading="lazy"><div class="cl-t"><b>${esc(d.n)}</b>
+      <small class="from">${esc(r.nombre)}</small>${l.opts.length ? `<small>${l.opts.map(o => esc(o.n)).join(" · ")}</small>` : ""}${l.note ? `<small>📝 ${esc(l.note)}</small>` : ""}
+      <div class="qty"><button data-act="qty" data-k="${esc(l.key)}" data-v="-1" aria-label="Quitar uno">${l.qty === 1 ? "🗑" : "−"}</button><b>${l.qty}</b><button data-act="qty" data-k="${esc(l.key)}" data-v="1" aria-label="Añadir uno">+</button></div></div>
+      <span class="cl-p">${eur(lineUnit(l) * l.qty)}</span></div>`; }).join("");
+    const falta = ENVIO.gratisDesde - t.sub;
+    const prog = falta > 0
+      ? `<div class="progress">Te faltan <b>${eur(falta)}</b> para el envío gratis<div class="bar"><i style="width:${Math.min(100, t.sub / ENVIO.gratisDesde * 100)}%"></i></div></div>`
+      : `<div class="progress done">🎉 ¡Tienes envío gratis!<div class="bar"><i style="width:100%"></i></div></div>`;
+    const mix = t.rs.length > 1 ? `<div class="mix">✨ Pides a ${t.rs.length} restaurantes y pagas <b>un solo envío</b>: todo sale de la misma cocina.</div>` : "";
+    return `${lines}${mix}${prog}
+      <div class="sum"><div><span>Productos</span><span>${eur(t.sub)}</span></div>
+      <div><span>Envío</span><span>${t.envio ? eur(t.envio) : '<span class="free">Gratis</span>'}</span></div>
+      <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>
+      ${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
+      <div class="tot"><span>Total</span><span>${eur(t.total)}</span></div></div>
+      ${opts.btn !== false ? `<button class="btn block" data-act="checkout" style="margin-top:14px" ${t.sub < t.minimo ? "disabled" : ""}>${t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Ir a pagar · ${eur(t.total)}`}</button>` : ""}`;
+  }
+  function paintCartBits() {
+    const n = cartCount(), t = totals();
+    $("#cartCount").textContent = n;
+    const tc = $("#tabCount"); tc.textContent = n; tc.hidden = !n;
+    const onCheckout = location.hash.startsWith("#/pedido") || location.hash.startsWith("#/seguimiento");
+    $("#cartbar").hidden = !n || onCheckout;
+    $("#cbN").textContent = n; $("#cbT").textContent = eur(t.total);
+    if ($("#drawer").classList.contains("on")) $("#drBody").innerHTML = cartHTML();
+    const side = $("#sideCart"); if (side) side.innerHTML = cartHTML();
+    $$(".inc[data-d]").forEach(b => { const q = S.cart.filter(l => l.did === b.dataset.d).reduce((a, l) => a + l.qty, 0); b.textContent = q; b.hidden = !q; });
+    if (location.hash.startsWith("#/pedido")) { const s = $("#coSum"); if (s) s.innerHTML = summaryHTML(); }
+  }
+
+  // ---------- UI general
+  let toastT;
+  function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2200); }
+  function lock(on) { document.body.classList.toggle("lock", on); }
+  function openDrawer(on) { if (on) $("#drBody").innerHTML = cartHTML(); $("#drawer").classList.toggle("on", on); $("#veil").classList.toggle("on", on); lock(on); }
+  function closeSheets() { $$(".sheet").forEach(s => (s.hidden = true)); lock(false); }
+  function paintAddr() { $("#addrLabel").textContent = S.addr ? (S.addr.street ? `${S.addr.street}, ` : "") + `${S.addr.cp} ${S.addr.muni}` : "Elige tu dirección"; }
+  function openAddr() {
+    const sh = $("#addrSheet"); sh.hidden = false; lock(true);
+    $("#addrCp").value = S.addr?.cp || ""; $("#addrStreet").value = S.addr?.street || ""; $("#addrMsg").textContent = ""; $("#addrMsg").className = "addr-msg";
+    setTimeout(() => $("#addrCp").focus(), 50);
+  }
+  function setAddr(cp, street = "") {
+    const z = zonaDe(cp); if (!z) return null;
+    S.addr = { cp, street, ...z }; save("cc_addr", S.addr); paintAddr(); return z;
+  }
+
+  // ---------- Vistas
+  const stars = r => `<span class="rate">${r.rating.toFixed(1).replace(".", ",")}</span> <span class="muted">(${r.opiniones > 999 ? (r.opiniones / 1000).toFixed(1).replace(".", ",") + " mil" : r.opiniones})</span>`;
+  function restCard(r) {
+    const [a, b] = etaDe(r);
+    return `<a class="rc fade-in" href="#/r/${r.id}">
+      <div class="rc-img"><img src="${img(r.cover)}" alt="${esc(r.nombre)}" loading="lazy">
+        ${r.promo ? `<span class="badge${r.envio === 0 ? " green" : ""}">${esc(r.promo)}</span>` : ""}
+        <button class="fav${S.favs.has(r.id) ? " on" : ""}" data-act="fav" data-r="${r.id}" aria-label="Guardar en favoritos">${S.favs.has(r.id) ? "♥" : "♡"}</button>
+        <span class="eta">${a}-${b} min</span></div>
+      <div class="rc-info"><span class="mono" style="background:${r.color}">${mono(r)}</span><div>
+        <h3>${esc(r.nombre)}</h3>
+        <p>${stars(r)}<span class="dot"></span>${esc(r.tipo.split(" · ")[0])}</p>
+        <p>${r.envio === 0 ? '<span class="free">Envío gratis</span>' : `Envío ${eur(r.envio)}`}<span class="dot"></span>Mín. ${eur(r.minimo)}</p>
+      </div></div></a>`;
+  }
+  function dishCard(r, d) {
+    return `<div class="dc" role="button" tabindex="0" data-act="dish" data-d="${d.id}">
+      <div class="dc-img"><img src="${img(d.img)}" alt="${esc(d.n)}" loading="lazy"><button class="plus" data-act="quick" data-d="${d.id}" aria-label="Añadir ${esc(d.n)}">+</button></div>
+      <div class="dc-b"><b>${esc(d.n)}</b><small>${esc(r.nombre)}</small><span class="pr">${eur(d.p)}</span></div></div>`;
+  }
+  function filteredRests() {
+    let L = REST.slice();
+    if (S.f.cat) L = L.filter(r => r.cat.includes(S.f.cat));
+    if (S.f.chips.has("rapido")) L = L.filter(r => etaDe(r)[1] <= 30);
+    if (S.f.chips.has("top")) L = L.filter(r => r.rating >= 4.7);
+    if (S.f.chips.has("ofertas")) L = L.filter(r => r.promo);
+    if (S.f.chips.has("gratis")) L = L.filter(r => r.envio === 0);
+    if (S.f.chips.has("fav")) L = L.filter(r => S.favs.has(r.id));
+    if (S.f.sort === "rapido") L.sort((a, b) => etaDe(a)[0] - etaDe(b)[0]);
+    else if (S.f.sort === "valor") L.sort((a, b) => b.rating - a.rating);
+    else if (S.f.sort === "envio") L.sort((a, b) => a.envio - b.envio);
+    else L.sort((a, b) => (b.destacado ? 1 : 0) - (a.destacado ? 1 : 0));
+    return L;
+  }
+  function restGridHTML() {
+    const L = filteredRests();
+    if (!L.length) return `<div class="empty-state"><div class="e">🔎</div><b>No hay restaurantes con esos filtros</b><p><button class="ghost" data-act="clearf">Quitar filtros</button></p></div>`;
+    return L.map(restCard).join("");
+  }
+  function viewHome() {
+    const muni = S.addr ? S.addr.muni : null;
+    const pops = REST.flatMap(r => r.platos.filter(d => d.pop).map(d => [r, d]));
+    const munis = [...new Set(Object.values(ZONAS.Madrid).map(z => z[0]))];
+    const chip = (id, t) => `<button class="chip${S.f.chips.has(id) ? " on" : ""}" data-act="chip" data-f="${id}">${t}</button>`;
+    return `
+    <section class="hero"><div class="hero-bg" role="img" aria-label="Mesa con hamburguesas, patatas y platos para compartir"></div><div class="hero-in">
+      <h1>Comida rica, <em>cerca de ti.</em></h1>
+      <p>Tus restaurantes favoritos, cocinados en la cocina más cercana a tu casa. Llega antes, llega caliente y lo sigues en el mapa.</p>
+      <form class="hero-form" id="heroForm"><label>📍<input id="heroCp" inputmode="numeric" maxlength="5" placeholder="Tu código postal" value="${esc(S.addr?.cp || "")}" aria-label="Código postal"></label><button class="btn">Ver restaurantes</button></form>
+      <div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
+      <div class="hero-badges"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span><span>🍽️ ${REST.length} restaurantes, un solo envío</span></div>
+    </div></section>
+
+    <div class="wrap">
+      <section class="sec"><div class="sec-h"><h2>¿Qué te apetece?</h2><div class="arrows hide-m"><button data-act="rail" data-t="catsRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="catsRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+        <div class="rail cats" id="catsRail">${CATS.map(c => `<button class="cat${S.f.cat === c.id ? " on" : ""}" data-act="cat" data-c="${c.id}"><span class="ci"><img src="${img(c.img)}" alt="" loading="lazy"></span><span>${c.n}</span></button>`).join("")}</div>
+      </section>
+
+      <section class="sec"><div class="sec-h"><h2>Ofertas de la semana</h2><div class="arrows hide-m"><button data-act="rail" data-t="promoRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="promoRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+        <div class="rail promos" id="promoRail">${PROMOS.map(p => `<button class="promo" data-act="promo" data-r="${p.r || ""}"><img src="${img(p.img)}" alt="" loading="lazy"><span class="pill" style="background:${p.c}">Oferta</span><div><b>${p.t}</b><small>${p.s}</small></div></button>`).join("")}</div>
+      </section>
+
+      <section class="sec" id="rests"><div class="sec-h"><h2>${muni ? `Restaurantes en ${esc(muni)}` : "Restaurantes cerca de ti"}</h2></div>
+        <div class="filters">
+          ${S.f.cat ? `<button class="chip on" data-act="cat" data-c="${S.f.cat}">${CATS.find(c => c.id === S.f.cat).n} ✕</button>` : ""}
+          ${chip("rapido", "⚡ Menos de 30 min")}${chip("top", "⭐ 4,7 o más")}${chip("ofertas", "🏷️ Ofertas")}${chip("gratis", "🛵 Envío gratis")}${chip("fav", "♥ Favoritos")}
+          <select class="sort" id="sort" aria-label="Ordenar"><option value="rec">Recomendados</option><option value="rapido">Más rápidos</option><option value="valor">Mejor valorados</option><option value="envio">Envío más barato</option></select>
+        </div>
+        <div class="grid-r" id="grid">${restGridHTML()}</div>
+      </section>
+
+      <section class="sec"><div class="sec-h"><h2>Lo más pedido</h2><div class="arrows hide-m"><button data-act="rail" data-t="popRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="popRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+        <div class="rail dishes" id="popRail">${pops.map(([r, d]) => dishCard(r, d)).join("")}</div>
+      </section>
+
+      <section class="sec" id="como"><div class="sec-h"><h2>Así de fácil</h2></div>
+        <div class="how">
+          <div class="how-c"><div class="hi"><img src="${img("smash-menu")}" alt="" loading="lazy"><span class="num">1</span></div><div class="t"><h3>Elige y mezcla</h3><p>Pizza para unos, poke para otros: pide de varios restaurantes y paga un solo envío.</p></div></div>
+          <div class="how-c"><div class="hi"><img src="${img("paso-cocina")}" alt="" loading="lazy"><span class="num">2</span></div><div class="t"><h3>Cocinamos cerca</h3><p>Tu pedido va a la cocina más cercana a tu casa. Menos kilómetros, comida más caliente.</p></div></div>
+          <div class="how-c"><div class="hi"><img src="${img("paso-reparto")}" alt="" loading="lazy"><span class="num">3</span></div><div class="t"><h3>Síguelo en vivo</h3><p>Ves cada paso: en cocina, listo, en camino… y a tu repartidor en el mapa.</p></div></div>
+        </div>
+      </section>
+
+      <section class="band"><div class="band-t">
+        <h2>No somos una app más. <em>Somos la cocina de tu barrio.</em></h2>
+        <p>Tenemos nuestras propias cocinas repartidas por la ciudad y nuestros propios repartidores. Una central coordina cada pedido de principio a fin para que llegue como recién hecho.</p>
+        <div class="band-stats"><div><b>3</b><span>cocinas en Madrid</span></div><div><b>+90</b><span>códigos postales</span></div><div><b>${REST.length}</b><span>marcas propias</span></div></div>
+        <a class="btn" href="#/nosotros">Conócenos</a>
+      </div><div class="band-img"><img src="${img("nos-cocina")}" alt="Cocina profesional con cocineros trabajando" loading="lazy"></div></section>
+
+      <section class="sec" id="zonas"><div class="sec-h"><h2>Dónde repartimos</h2></div>
+        <div class="zonas">
+          <div class="zona-card"><h3>📍 Madrid y alrededores</h3><p class="muted">${Object.keys(ZONAS.Madrid).length} códigos postales en ${munis.length} municipios.</p><div class="munis">${munis.map(m => `<span>${esc(m)}</span>`).join("")}</div>
+            <form class="hero-form" id="zoneForm" style="margin-top:16px;box-shadow:none;border:1px solid var(--line)"><label>🔎<input id="zoneCp" inputmode="numeric" maxlength="5" placeholder="Comprueba tu código postal" aria-label="Código postal"></label><button class="btn">Comprobar</button></form>
+            <div class="addr-msg" id="zoneMsg" style="margin-top:8px"></div></div>
+          <div class="zona-card"><h3>🌍 Creciendo</h3><p class="muted">Queremos llevar ComidaCerca a más ciudades y países.</p>
+            <div class="cities"><div class="city on">Madrid <small>Activo</small></div><div class="city">Barcelona <small>Próximamente</small></div><div class="city">Valencia <small>Próximamente</small></div><div class="city">Sevilla <small>Próximamente</small></div><div class="city">Málaga <small>Próximamente</small></div><div class="city">Tu ciudad <small>¿Nos escribes?</small></div></div></div>
+        </div>
+      </section>
+
+      <section class="sec faq" id="faq"><div class="sec-h"><h2>Preguntas frecuentes</h2></div>
+        <details><summary>¿Cuánto tarda mi pedido?</summary><p>Normalmente entre 25 y 40 minutos. Como cocinamos en la cocina más cercana a tu casa, el trayecto es corto.</p></details>
+        <details><summary>¿Puedo pedir a varios restaurantes a la vez?</summary><p>Sí. Todos nuestros restaurantes cocinan en la misma cocina de tu zona, así que lo juntamos en un solo pedido y pagas un único envío.</p></details>
+        <details><summary>¿Cómo pago?</summary><p>Con tarjeta, Bizum o en efectivo al repartidor.</p></details>
+        <details><summary>¿Puedo seguir mi pedido?</summary><p>Sí. Verás en qué paso está (en cocina, preparando, listo, en camino) y, cuando sale, a tu repartidor en el mapa.</p></details>
+        <details><summary>¿Tenéis opciones vegetarianas o veganas?</summary><p>Sí, están marcadas en la carta de cada restaurante.</p></details>
+        <details><summary>Tengo una alergia, ¿qué hago?</summary><p>Escríbelo en las notas del plato o del pedido y la cocina lo tendrá en cuenta. Puedes pedir la información de alérgenos de cada plato.</p></details>
+      </section>
+    </div>`;
+  }
+  function viewRest(id) {
+    const r = R(id);
+    if (!r) return `<div class="wrap empty-state"><div class="e">🤔</div><b>Este restaurante no existe</b><p><a class="btn" href="#/">Volver al inicio</a></p></div>`;
+    const secs = [...new Set(r.platos.map(d => d.sec))];
+    const pops = r.platos.filter(d => d.pop);
+    const [a, b] = etaDe(r);
+    const item = d => `<div class="it" role="button" tabindex="0" data-act="dish" data-d="${d.id}" data-name="${esc(norm(d.n + " " + d.d))}">
+      <div class="it-t"><b>${esc(d.n)}</b><p>${esc(d.d)}</p><div>${d.tag ? `<span class="tag${/Veg/.test(d.tag) ? " v" : ""}">${esc(d.tag)}</span>` : ""}</div><span class="pr">${eur(d.p)}</span></div>
+      <div class="it-i"><img src="${img(d.img)}" alt="${esc(d.n)}" loading="lazy"><span class="inc" data-d="${d.id}" hidden>0</span><button class="plus" data-act="quick" data-d="${d.id}" aria-label="Añadir ${esc(d.n)}">+</button></div></div>`;
+    return `
+    <div class="r-cover"><img src="${img(r.cover)}" alt="${esc(r.nombre)}"><button class="r-back" data-act="back">← Volver</button>
+      <button class="fav${S.favs.has(r.id) ? " on" : ""}" data-act="fav" data-r="${r.id}" aria-label="Guardar en favoritos">${S.favs.has(r.id) ? "♥" : "♡"}</button></div>
+    <div class="wrap r-layout"><div>
+      <div class="r-head"><div class="r-head-top"><span class="mono" style="background:${r.color}">${mono(r)}</span><div><h1>${esc(r.nombre)}</h1>
+        <div class="r-meta">${stars(r)}<span class="dot"></span>${esc(r.tipo)}<span class="dot"></span><span style="color:var(--ok);font-weight:700">Abierto</span>&nbsp;· hasta 00:00</div></div></div>
+        <div class="r-pills"><div class="r-pill"><b>${a}-${b} min</b>Entrega</div><div class="r-pill"><b>${r.envio === 0 ? "Gratis" : eur(r.envio)}</b>Envío</div><div class="r-pill"><b>${eur(r.minimo)}</b>Pedido mínimo</div><div class="r-pill"><b>${S.addr ? esc(cocinaDe(S.addr).n.replace("Cocina ", "")) : "La más cercana"}</b>Cocina</div></div>
+        ${r.promo ? `<div class="r-promo">🏷️ ${esc(r.promo)}</div>` : ""}
+      </div>
+      <div class="r-search"><span>🔍</span><input id="rq" type="search" placeholder="Buscar en ${esc(r.nombre)}" aria-label="Buscar en la carta"></div>
+      <nav class="r-tabs" id="rtabs">${pops.length ? `<button data-act="tab" data-s="sec-pop" class="on">⭐ Populares</button>` : ""}${secs.map((s, i) => `<button data-act="tab" data-s="sec-${i}"${!pops.length && !i ? ' class="on"' : ""}>${esc(s)}</button>`).join("")}</nav>
+      ${pops.length ? `<section class="menu-sec" id="sec-pop"><h2>⭐ Los más pedidos</h2><div class="pops">${pops.map(d => dishCard(r, d)).join("")}</div></section>` : ""}
+      ${secs.map((s, i) => `<section class="menu-sec" id="sec-${i}"><h2>${esc(s)}</h2><div class="items">${r.platos.filter(d => d.sec === s).map(item).join("")}</div></section>`).join("")}
+      <div class="empty-state" id="rnone" hidden><div class="e">🔎</div>No encontramos ese plato.</div>
+      <p class="muted" style="margin-top:28px;font-size:.85rem">ℹ️ Si tienes alguna alergia o intolerancia, indícalo en las notas del plato. Fotos orientativas.</p>
+    </div>
+    <aside class="side"><h3>Tu pedido</h3><div id="sideCart">${cartHTML()}</div></aside></div>`;
+  }
+  function slots() {
+    const out = [], d = new Date(); d.setMinutes(d.getMinutes() + 45); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
+    for (let i = 0; i < 12; i++) { const h = new Date(d.getTime() + i * 15 * 60000); out.push(h.toTimeString().slice(0, 5)); }
+    return out;
+  }
+  function summaryHTML() {
+    const tip = +($("input[name=tip]:checked")?.value || 0);
+    const t = totals(tip);
+    return `<h3>Resumen</h3>${S.cart.map(l => { const { r, d } = DISH[l.did]; return `<div class="cl"><img src="${img(d.img)}" alt=""><div class="cl-t"><b>${l.qty}× ${esc(d.n)}</b><small class="from">${esc(r.nombre)}</small>${l.opts.length ? `<small>${l.opts.map(o => esc(o.n)).join(" · ")}</small>` : ""}</div><span class="cl-p">${eur(lineUnit(l) * l.qty)}</span></div>`; }).join("")}
+      <div class="sum"><div><span>Productos</span><span>${eur(t.sub)}</span></div><div><span>Envío</span><span>${t.envio ? eur(t.envio) : '<span class="free">Gratis</span>'}</span></div>
+      <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
+      ${t.tip ? `<div><span>Propina repartidor</span><span>${eur(t.tip)}</span></div>` : ""}<div class="tot"><span>Total</span><span>${eur(t.total)}</span></div></div>
+      <div class="co-err" id="coErr"></div>
+      <button type="button" class="btn block" data-act="submitco" ${t.sub < t.minimo ? "disabled" : ""}>${t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Hacer pedido · ${eur(t.total)}`}</button>
+      <div class="secure">🔒 Versión de prueba: no se cobra nada</div>`;
+  }
+  function viewCheckout() {
+    if (!S.cart.length) return `<div class="wrap empty-state"><div class="e">🛍️</div><h2>Tu pedido está vacío</h2><p>Elige algo rico y vuelve aquí para pagar.</p><a class="btn" href="#/">Ver restaurantes</a></div>`;
+    const a = S.addr || {}, me = load("cc_me", {});
+    return `<div class="wrap co"><div>
+      <a href="#/" class="muted">← Seguir pidiendo</a><h1 style="margin-top:10px">Finalizar pedido</h1>
+      <form id="coForm" class="f" novalidate>
+        <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
+          <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
+          <input name="dir" placeholder="Calle y número" autocomplete="street-address" value="${esc(a.street || me.dir || "")}" required>
+          <div class="row"><input name="piso" placeholder="Piso, puerta, escalera" value="${esc(me.piso || "")}"><input name="cp" placeholder="Código postal" inputmode="numeric" maxlength="5" autocomplete="postal-code" value="${esc(a.cp || "")}" required></div>
+          <textarea name="notas" rows="2" placeholder="Indicaciones para el repartidor (timbre, portal...)"></textarea>
+          <label class="l">¿Cuándo?</label>
+          <div class="seg"><label><input type="radio" name="cuando" value="ya" checked>⚡ Lo antes posible<small>25-40 min</small></label><label><input type="radio" name="cuando" value="prog">🕒 Programar<small>Elige la hora</small></label></div>
+          <select name="hora" id="hora" hidden>${slots().map(h => `<option>${h}</option>`).join("")}</select>
+        </div></div>
+        <div class="box"><h2><i>2</i>Pago</h2><div class="f">
+          <div class="seg"><label><input type="radio" name="pago" value="Tarjeta" checked>💳 Tarjeta<small>Visa, Mastercard</small></label><label><input type="radio" name="pago" value="Bizum">📱 Bizum<small>Al confirmar</small></label><label><input type="radio" name="pago" value="Efectivo">💶 Efectivo<small>Al repartidor</small></label></div>
+          <div id="payCard" class="f"><input placeholder="Número de tarjeta" inputmode="numeric" maxlength="19" id="ccnum"><div class="row"><input placeholder="MM/AA" maxlength="5" inputmode="numeric" id="ccexp"><input placeholder="CVC" maxlength="4" inputmode="numeric"></div></div>
+          <div id="payCash" hidden><input name="cambio" placeholder="¿Con cuánto pagas? (para llevar el cambio)" inputmode="decimal"></div>
+        </div></div>
+        <div class="box"><h2><i>3</i>Propina para tu repartidor</h2><p class="muted" style="margin:-4px 0 10px">El 100 % es para quien te lo lleva.</p>
+          <div class="seg"><label><input type="radio" name="tip" value="0" checked>Ahora no</label><label><input type="radio" name="tip" value="1">1 €</label><label><input type="radio" name="tip" value="2">2 €</label><label><input type="radio" name="tip" value="3">3 €</label></div></div>
+        <div class="box"><h2><i>4</i>Cupón</h2><div class="coupon"><input id="cupon" placeholder="Prueba BIENVENIDA o CERCA10" value="${esc(S.coupon || "")}" autocomplete="off"><button type="button" class="ghost" data-act="coupon">${S.coupon ? "Quitar" : "Aplicar"}</button></div><div class="addr-msg" id="cupMsg">${S.coupon ? `✅ ${esc(CUPONES[S.coupon].t)}` : ""}</div></div>
+      </form></div>
+      <aside class="side" style="display:block" id="coSum">${summaryHTML()}</aside></div>`;
+  }
+  function viewTrack() {
+    const o = S.order;
+    if (!o) return `<div class="wrap empty-state"><div class="e">🛵</div><h2>Aún no tienes pedidos</h2><p>Cuando hagas uno, aquí verás cada paso y a tu repartidor en el mapa.</p><a class="btn" href="#/">Pedir ahora</a></div>`;
+    return `<div class="wrap tr"><div class="tr-card">
+      <small class="muted">Pedido #${o.n} · ${esc(o.cocina.n)}</small>
+      <div class="tr-eta" id="trEta" style="margin-top:6px">—</div><div class="tr-state" id="trState"></div>
+      <div class="tr-bar" id="trBar">${ESTADOS.map(() => "<i></i>").join("")}</div>
+      <ul class="steps" id="trSteps">${ESTADOS.map(e => `<li><span class="si">${e.i}</span><div><b>${e.n}</b><small>${e.d}</small></div></li>`).join("")}</ul>
+      <div class="rider" id="trRider" hidden><span class="av">🛵</span><div><b>${esc(o.rider)}</b><small>Tu repartidor · Moto</small></div><button data-act="call" aria-label="Llamar al repartidor">📞</button></div>
+      <div id="trDone"></div>
+      <div class="tr-sum"><b>Tu pedido</b>${o.lines.map(l => `<div><span>${l.q}× ${esc(l.n)}</span><span>${eur(l.t)}</span></div>`).join("")}<div style="font-weight:800;border-top:1px solid var(--line);margin-top:6px;padding-top:6px"><span>Total · ${esc(o.pago)}</span><span>${eur(o.total)}</span></div>
+      <div class="muted" style="margin-top:6px">📍 ${esc(o.dir)}, ${esc(o.cp)} ${esc(o.muni)}</div></div>
+      <div class="demo-note">🧪 Simulación acelerada para la demo: el pedido avanza solo en unos segundos. En la versión real, los estados los marcan la cocina y el repartidor.</div>
+    </div><div class="map" id="map"></div></div>`;
+  }
+  function viewAbout() {
+    return `
+    <section class="about-hero"><img src="${img("nos-cocina")}" alt="Cocina de ComidaCerca"><div class="wrap"><h1>La cocina de tu barrio, en tu puerta.</h1><p>ComidaCerca nace en Madrid con una idea sencilla: cocinar cerca de ti para que la comida llegue como recién hecha.</p></div></section>
+    <div class="wrap">
+      <div class="two"><div><h2>Cocinas propias, no intermediarios</h2><p>No somos una plataforma que reparte para otros. Tenemos nuestras propias cocinas repartidas por la ciudad y desde ellas preparamos todas nuestras marcas: hamburguesas, pizzas, pokes, pollo, mexicano y postres.</p><p>Cuando haces un pedido, una central decide qué cocina te queda más cerca y qué repartidor lo lleva. Así el trayecto es corto y tu comida no se enfría.</p></div><img src="${img("paso-cocina")}" alt="Cocinero preparando ingredientes" loading="lazy"></div>
+      <div class="two"><img src="${img("nos-entrega")}" alt="Repartidor entregando un pedido" loading="lazy"><div><h2>Nuestro equipo de reparto</h2><p>Nuestros repartidores trabajan con nosotros, conocen la zona y están coordinados en tiempo real con la cocina. Por eso podemos enseñarte en el mapa dónde está tu pedido en cada momento.</p><p>Y como todo sale de la misma cocina, puedes mezclar restaurantes en un solo pedido y pagar un único envío.</p></div></div>
+      <section class="sec"><div class="sec-h"><h2>Lo que nos importa</h2></div><div class="values">
+        <div class="val"><div class="vi">🔥</div><b>Recién hecho</b><p>Cocinamos al momento, nunca antes de que pidas.</p></div>
+        <div class="val"><div class="vi">📍</div><b>Cerca de verdad</b><p>La cocina más cercana a tu casa prepara tu pedido.</p></div>
+        <div class="val"><div class="vi">👀</div><b>Transparencia</b><p>Ves cada paso de tu pedido y a tu repartidor en vivo.</p></div>
+        <div class="val"><div class="vi">🤝</div><b>Equipo propio</b><p>Cocineros y repartidores que forman parte de la casa.</p></div>
+      </div></section>
+      <section class="sec" id="unete"><div class="sec-h"><h2>Únete a ComidaCerca</h2></div><div class="join">
+        <div><span style="font-size:1.6rem">🛵</span><b>Repartidores</b><p>Horarios flexibles, zona cercana y app propia para tus rutas.</p><button class="ghost" data-act="soon">Quiero repartir</button></div>
+        <div><span style="font-size:1.6rem">👩‍🍳</span><b>Cocina</b><p>Buscamos cocineros y ayudantes para nuestras cocinas de Madrid.</p><button class="ghost" data-act="soon">Trabajar en cocina</button></div>
+        <div><span style="font-size:1.6rem">🌍</span><b>Tu ciudad</b><p>¿Quieres abrir ComidaCerca en tu ciudad o país? Hablemos.</p><button class="ghost" data-act="soon">Contactar</button></div>
+      </div></section>
+    </div>`;
+  }
+  function viewCredits() {
+    const C = window.CC_CREDITOS || [];
+    return `<div class="wrap cred"><h1>Créditos de las fotos</h1><p class="muted">Las fotos de esta versión de prueba son de Wikimedia Commons, con licencias libres. Gracias a sus autores. En la versión final se sustituirán por fotos de los platos reales.</p>
+      <table><tr><th></th><th>Foto</th><th>Autor</th><th>Licencia</th></tr>${C.map(c => `<tr><td><img src="img/${esc(c.file)}" alt="" loading="lazy"></td><td><a href="${esc(c.page)}" target="_blank" rel="noopener">${esc(c.title)}</a></td><td>${esc(c.author)}</td><td>${esc(c.license)}</td></tr>`).join("")}</table></div>`;
+  }
+
+  // ---------- Modal de plato
+  let cur = null;
+  function openDish(did) {
+    const { r, d } = DISH[did]; cur = { did, sel: {}, qty: 1 };
+    (d.op || []).forEach((g, gi) => { cur.sel[gi] = g.tipo === "uno" && g.req ? [0] : g.tipo === "uno" ? [0] : []; });
+    const card = $("#dishCard");
+    card.innerHTML = `<button class="x abs" data-close aria-label="Cerrar">✕</button><div class="d-scroll">
+      <div class="d-img"><img src="${img(d.img)}" alt="${esc(d.n)}"></div>
+      <div class="d-body"><h3>${esc(d.n)}</h3><div class="from">${esc(r.nombre)}</div><p class="desc">${esc(d.d)}</p>${d.tag ? `<span class="tag${/Veg/.test(d.tag) ? " v" : ""}" style="margin-top:.5rem">${esc(d.tag)}</span>` : ""}<div class="pr">${eur(d.p)}</div>
+      ${(d.op || []).map((g, gi) => `<div class="opt" data-g="${gi}"><div class="opt-h"><b>${esc(g.t)}</b><small class="${g.req ? "req ok" : ""}">${g.req ? "Obligatorio" : g.tipo === "varios" ? `Hasta ${g.max}` : "Opcional"}</small></div>
+        ${g.items.map((it, ii) => `<label class="choice"><input type="${g.tipo === "uno" ? "radio" : "checkbox"}" name="g${gi}" value="${ii}" ${cur.sel[gi].includes(ii) ? "checked" : ""}><span>${esc(it.n)}</span>${it.p ? `<em>+${eur(it.p)}</em>` : ""}</label>`).join("")}</div>`).join("")}
+      <div class="opt"><div class="opt-h"><b>¿Algo que debamos saber?</b><small>Opcional</small></div><textarea class="note" id="dNote" maxlength="140" placeholder="Ej.: sin cebolla, alergia a frutos secos..."></textarea></div>
+      </div></div>
+      <div class="d-foot"><div class="qty"><button data-act="dq" data-v="-1" aria-label="Menos">−</button><b id="dQty">1</b><button data-act="dq" data-v="1" aria-label="Más">+</button></div><button class="btn" data-act="dadd"><span>Añadir</span><span id="dPrice">${eur(d.p)}</span></button></div>`;
+    $("#dish").hidden = false; lock(true);
+    card.querySelectorAll(".opt[data-g] input").forEach(inp => inp.addEventListener("change", () => {
+      const gi = +inp.closest(".opt").dataset.g, g = d.op[gi];
+      let v = $$(`input[name=g${gi}]:checked`, card).map(x => +x.value);
+      if (g.tipo === "varios" && v.length > g.max) { inp.checked = false; v = v.filter(x => x !== +inp.value); toast(`Máximo ${g.max} en «${g.t}»`); }
+      cur.sel[gi] = v; dishPrice();
+    }));
+    dishPrice();
+  }
+  function dishOpts() { const d = DISH[cur.did].d; return (d.op || []).flatMap((g, gi) => cur.sel[gi].map(ii => g.items[ii]).filter(it => !(g.tipo === "uno" && !g.req && ii0(g, it)))); }
+  const ii0 = (g, it) => g.items.indexOf(it) === 0 && !it.p; // "Sin salsa" / "Sin bebida" no se guarda
+  function dishPrice() { const d = DISH[cur.did].d; const u = d.p + dishOpts().reduce((a, o) => a + (o.p || 0), 0); $("#dPrice").textContent = eur(u * cur.qty); $("#dQty").textContent = cur.qty; }
+
+  // ---------- Seguimiento (simulado)
+  let trTimer = null, map = null, rider = null, route = null;
+  function startTrack() {
+    clearInterval(trTimer);
+    const o = S.order; if (!o) return;
+    const el = $("#map");
+    if (window.L && el) {
+      map = L.map(el, { zoomControl: false, attributionControl: true });
+      L.control.zoom({ position: "bottomright" }).addTo(map);
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 19, attribution: "Tiles &copy; Esri" }).addTo(map);
+      const ic = (h, c) => L.divIcon({ html: h, className: c || "", iconSize: [44, 44], iconAnchor: [22, 22] });
+      const k = [o.cocina.lat, o.cocina.lon], h = [o.lat, o.lon];
+      L.marker(k, { icon: ic('<div class="pin-i">🍳</div>') }).addTo(map).bindTooltip(o.cocina.n);
+      L.marker(h, { icon: ic('<div class="pin-i">🏠</div>') }).addTo(map).bindTooltip("Tu casa");
+      rider = L.marker(k, { icon: ic('<div class="moto">🛵</div>'), zIndexOffset: 1000 }).addTo(map);
+      route = [k, h];
+      map.fitBounds(L.latLngBounds([k, h]).pad(0.35));
+      const line = L.polyline(route, { color: "#e8452c", weight: 5, opacity: .85, dashArray: "1 10", lineCap: "round" }).addTo(map);
+      fetch(`https://router.project-osrm.org/route/v1/driving/${o.cocina.lon},${o.cocina.lat};${o.lon},${o.lat}?overview=full&geometries=geojson`)
+        .then(r => r.json()).then(j => { const c = j.routes?.[0]?.geometry?.coordinates; if (c?.length) { route = c.map(([x, y]) => [y, x]); line.setLatLngs(route).setStyle({ dashArray: null }); } }).catch(() => {});
+    } else if (el) el.innerHTML = '<div class="empty-state">🗺️ Mapa no disponible sin conexión</div>';
+    tick(); trTimer = setInterval(tick, 500);
+  }
+  function along(p) { if (!route || route.length < 2) return null; const segs = []; let tot = 0; for (let i = 1; i < route.length; i++) { const d = Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]); segs.push(d); tot += d; } let t = p * tot; for (let i = 0; i < segs.length; i++) { if (t <= segs[i]) { const f = segs[i] ? t / segs[i] : 0; return [route[i][0] + (route[i + 1][0] - route[i][0]) * f, route[i][1] + (route[i + 1][1] - route[i][1]) * f]; } t -= segs[i]; } return route[route.length - 1]; }
+  function tick() {
+    const o = S.order; if (!o || !$("#trSteps")) { clearInterval(trTimer); return; }
+    const s = (Date.now() - o.created) / 1000;
+    let st = 0; DEMO_T.forEach((t, i) => { if (s >= t) st = i; });
+    const fin = st === 5;
+    const total = DEMO_T[5], left = Math.max(0, total - s), mins = Math.ceil(left / total * o.eta);
+    $("#trEta").innerHTML = fin ? "Entregado" : `${mins} min <small>· llegada ${new Date(Date.now() + mins * 60000).toTimeString().slice(0, 5)}</small>`;
+    $("#trState").textContent = ESTADOS[st].i + " " + ESTADOS[st].n + " · " + ESTADOS[st].d;
+    $$("#trBar i").forEach((b, i) => { b.className = i < st || fin ? "done" : i === st ? "now" : ""; });
+    $$("#trSteps li").forEach((li, i) => { li.className = i < st || (fin && i === 5) ? "done" : i === st ? "now" : ""; });
+    $("#trRider").hidden = st < 3;
+    if (rider) rider.setOpacity(st >= 4 ? 1 : 0);
+    if (rider && route) {
+      if (st === 4) { const p = Math.min(1, (s - DEMO_T[4]) / (DEMO_T[5] - DEMO_T[4])); const pos = along(p); if (pos) { rider.setLatLng(pos); } }
+      else if (fin) rider.setLatLng(route[route.length - 1]);
+    }
+    if (fin && !$("#trDone").innerHTML) {
+      $("#trDone").innerHTML = `<div class="done-big"><div class="e">🎉</div><b>¡Que aproveche!</b><p class="muted">¿Qué tal ha ido?</p><div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" aria-label="${n} estrellas">★</button>`).join("")}</div><button class="btn dark" data-act="reorder">Volver a pedir</button></div>`;
+      clearInterval(trTimer);
+    }
+  }
+
+  // ---------- Router
+  let lastRoute = "";
+  function route_() {
+    const h = location.hash || "#/";
+    const [, view, arg] = h.split("/");
+    clearInterval(trTimer); if (map) { map.remove(); map = null; } $("#sres").hidden = true; $("#searchBox").classList.remove("open");
+    const app = $("#app");
+    let html;
+    if (view === "r") html = viewRest(arg);
+    else if (view === "pedido") html = viewCheckout();
+    else if (view === "seguimiento") html = viewTrack();
+    else if (view === "nosotros") html = viewAbout();
+    else if (view === "creditos") html = viewCredits();
+    else html = viewHome();
+    app.innerHTML = html;
+    if (lastRoute !== h) window.scrollTo(0, 0);
+    lastRoute = h;
+    $$("#tabbar a").forEach(a => a.classList.toggle("on", (a.dataset.t === "inicio" && (!view || view === "r")) || (a.dataset.t === "pedido" && view === "pedido") || (a.dataset.t === "seguir" && view === "seguimiento")));
+    if (view === "r") bindRest();
+    if (view === "pedido") bindCheckout();
+    if (view === "seguimiento") startTrack();
+    if (!view || view === "") bindHome();
+    paintCartBits();
+    if (pendingScroll) { const el = document.getElementById(pendingScroll); pendingScroll = null; if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth" }), 60); }
+    document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "nosotros" ? "Sobre nosotros · " : "") + "ComidaCerca";
+  }
+  let pendingScroll = null;
+
+  function bindHome() {
+    $("#sort").value = S.f.sort;
+    $("#sort").onchange = e => { S.f.sort = e.target.value; $("#grid").innerHTML = restGridHTML(); };
+    $("#heroForm").onsubmit = e => {
+      e.preventDefault(); const cp = $("#heroCp").value.trim(), m = $("#heroMsg");
+      if (!/^\d{5}$/.test(cp)) { m.className = "hero-msg no"; m.textContent = "Escribe un código postal de 5 números."; return; }
+      const z = setAddr(cp, S.addr?.cp === cp ? S.addr.street : "");
+      if (!z) { m.className = "hero-msg no"; m.textContent = `😔 Aún no llegamos a ${cp}. ¡Pronto!`; return; }
+      route_(); setTimeout(() => $("#rests").scrollIntoView({ behavior: "smooth" }), 80);
+    };
+    $("#zoneForm").onsubmit = e => {
+      e.preventDefault(); const cp = $("#zoneCp").value.trim(), m = $("#zoneMsg"), z = zonaDe(cp);
+      m.className = "addr-msg " + (z ? "ok" : "no");
+      m.textContent = !/^\d{5}$/.test(cp) ? "Escribe 5 números." : z ? `✅ Sí llegamos a ${cp} (${z.muni}).` : `😔 Aún no llegamos a ${cp}.`;
+    };
+  }
+  function bindRest() {
+    const tabs = $("#rtabs"), secs = $$(".menu-sec");
+    const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { $$("button", tabs).forEach(b => b.classList.toggle("on", b.dataset.s === en.target.id)); const on = $("button.on", tabs); if (on) tabs.scrollTo({ left: on.offsetLeft - 20, behavior: "smooth" }); } }), { rootMargin: "-35% 0px -60% 0px" });
+    secs.forEach(s => io.observe(s));
+    $("#rq").oninput = e => {
+      const q = norm(e.target.value.trim()); let any = false;
+      $$(".it").forEach(it => { const ok = !q || it.dataset.name.includes(q); it.hidden = !ok; any = any || ok; });
+      $("#sec-pop") && ($("#sec-pop").hidden = !!q);
+      secs.forEach(s => { if (s.id !== "sec-pop") s.hidden = !$$(".it", s).some(i => !i.hidden); });
+      $("#rnone").hidden = any;
+    };
+  }
+  function bindCheckout() {
+    const f = $("#coForm");
+    const upd = e => {
+      const pago = f.pago.value; $("#payCard").hidden = pago !== "Tarjeta"; $("#payCash").hidden = pago !== "Efectivo";
+      $("#hora").hidden = f.cuando.value !== "prog"; if (e && e.target.name === "tip") $("#coSum").innerHTML = summaryHTML();
+    };
+    f.addEventListener("change", upd);
+    $("#ccnum").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim(); });
+    $("#ccexp").addEventListener("input", e => { let v = e.target.value.replace(/\D/g, "").slice(0, 4); if (v.length > 2) v = v.slice(0, 2) + "/" + v.slice(2); e.target.value = v; });
+    f.onsubmit = e => {
+      e.preventDefault();
+      const err = m => { $("#coErr").textContent = m; };
+      const cp = f.cp.value.trim(), tel = f.tel.value.replace(/\D/g, ""), z = zonaDe(cp);
+      if (!f.nombre.value.trim()) return err("Escribe tu nombre.");
+      if (tel.length < 9) return err("Revisa el teléfono (9 números).");
+      if (!f.dir.value.trim()) return err("Escribe la calle y el número.");
+      if (!z) return err(`Aún no repartimos en el código postal ${cp || "indicado"}.`);
+      if (f.pago.value === "Tarjeta" && $("#ccnum").value.replace(/\D/g, "").length < 15) return err("Revisa el número de la tarjeta (en la demo vale cualquiera de 16 cifras).");
+      const tip = +f.tip.value, t = totals(tip);
+      if (t.sub < t.minimo) return err(`El pedido mínimo es ${eur(t.minimo)}.`);
+      save("cc_me", { nombre: f.nombre.value.trim(), tel: f.tel.value.trim(), dir: f.dir.value.trim(), piso: f.piso.value.trim() });
+      setAddr(cp, f.dir.value.trim());
+      const cocina = cocinaDe(z);
+      const RIDERS = ["Carlos", "Lucía", "Andrés", "María", "Javier", "Sofía"];
+      // Punto de entrega: centro del código postal con un pequeño desplazamiento
+      const lat = z.lat + (Math.random() - .5) * .006, lon = z.lon + (Math.random() - .5) * .008;
+      S.order = {
+        n: String(Math.floor(1000 + Math.random() * 9000)), created: Date.now(), cocina, lat, lon, cp, muni: z.muni,
+        dir: f.dir.value.trim() + (f.piso.value.trim() ? ", " + f.piso.value.trim() : ""), pago: f.pago.value, total: t.total,
+        eta: Math.max(...t.rs.map(r => etaDe(r)[1])), rider: RIDERS[Math.floor(Math.random() * RIDERS.length)],
+        lines: S.cart.map(l => ({ q: l.qty, n: DISH[l.did].d.n, t: lineUnit(l) * l.qty, did: l.did, opts: l.opts, note: l.note }))
+      };
+      save("cc_order", S.order);
+      S.cart = []; S.coupon = null; save("cc_coupon", null); saveCart();
+      location.hash = "#/seguimiento";
+      toast("🎉 ¡Pedido confirmado!");
+    };
+  }
+
+  // ---------- Buscador global
+  function search(q) {
+    const box = $("#sres"); q = norm(q.trim());
+    if (!q) { box.hidden = true; return; }
+    const rs = REST.filter(r => norm(r.nombre + " " + r.tipo + " " + r.cat.join(" ")).includes(q)).slice(0, 4);
+    const ds = REST.flatMap(r => r.platos.filter(d => norm(d.n + " " + d.d).includes(q)).map(d => [r, d])).slice(0, 6);
+    box.innerHTML = (!rs.length && !ds.length) ? `<div class="s-empty">Sin resultados para «${esc(q)}»</div>` :
+      (rs.length ? `<h5>Restaurantes</h5>` + rs.map(r => `<a class="s-item" href="#/r/${r.id}"><img src="${img(r.cover)}" alt=""><div><b>${esc(r.nombre)}</b><small>${esc(r.tipo)}</small></div></a>`).join("") : "") +
+      (ds.length ? `<h5>Platos</h5>` + ds.map(([r, d]) => `<button class="s-item" data-act="dish" data-d="${d.id}"><img src="${img(d.img)}" alt=""><div><b>${esc(d.n)}</b><small>${esc(r.nombre)} · ${eur(d.p)}</small></div></button>`).join("") : "");
+    box.hidden = false;
+  }
+
+  // ---------- Eventos globales
+  let lastSubmit = 0;
+  // En móvil, al cerrar el teclado la página se mueve y el clic se pierde: enviamos en pointerup
+  document.addEventListener("pointerup", e => { const b = e.target.closest("[data-act=submitco]"); if (b && !b.disabled && Date.now() - lastSubmit > 700) { lastSubmit = Date.now(); $("#coForm").requestSubmit(); } });
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-act],[data-close],[data-scroll]");
+    if (!e.target.closest("#searchBox")) $("#sres").hidden = true;
+    if (!t) return;
+    if (t.hasAttribute("data-close")) { closeSheets(); openDrawer(false); return; }
+    if (t.dataset.scroll && !t.dataset.act) { pendingScroll = t.dataset.scroll; if (location.hash === t.getAttribute("href")) { e.preventDefault(); route_(); } return; }
+    const a = t.dataset.act;
+    if (["fav", "quick", "rail", "qty", "dq", "dadd"].includes(a)) { e.preventDefault(); e.stopPropagation(); }
+    if (a === "dish") { $("#sres").hidden = true; openDish(t.dataset.d); }
+    else if (a === "quick") { const { d } = DISH[t.dataset.d]; if ((d.op || []).some(g => g.req)) openDish(d.id); else addLine(d.id); }
+    else if (a === "fav") { const id = t.dataset.r; S.favs.has(id) ? S.favs.delete(id) : S.favs.add(id); save("cc_favs", [...S.favs]); t.classList.toggle("on"); t.textContent = S.favs.has(id) ? "♥" : "♡"; toast(S.favs.has(id) ? "♥ Guardado en favoritos" : "Quitado de favoritos"); }
+    else if (a === "cat") { S.f.cat = S.f.cat === t.dataset.c ? null : t.dataset.c; route_(); $("#rests").scrollIntoView({ behavior: "smooth" }); }
+    else if (a === "chip") { const f = t.dataset.f; S.f.chips.has(f) ? S.f.chips.delete(f) : S.f.chips.add(f); t.classList.toggle("on"); $("#grid").innerHTML = restGridHTML(); }
+    else if (a === "clearf") { S.f.cat = null; S.f.chips.clear(); route_(); $("#rests").scrollIntoView(); }
+    else if (a === "promo") { if (t.dataset.r) location.hash = "#/r/" + t.dataset.r; else toast(`🛵 Envío gratis en pedidos desde ${eur(ENVIO.gratisDesde)}`); }
+    else if (a === "rail") { const r = document.getElementById(t.dataset.t); r.scrollBy({ left: r.clientWidth * 0.8 * +t.dataset.v }); }
+    else if (a === "qty") changeQty(t.dataset.k, +t.dataset.v);
+    else if (a === "checkout") { openDrawer(false); location.hash = "#/pedido"; }
+    else if (a === "tab") { const s = document.getElementById(t.dataset.s); if (s) s.scrollIntoView({ behavior: "smooth" }); }
+    else if (a === "back") { history.length > 1 ? history.back() : (location.hash = "#/"); }
+    else if (a === "dq") { cur.qty = Math.max(1, cur.qty + +t.dataset.v); dishPrice(); }
+    else if (a === "dadd") {
+      const d = DISH[cur.did].d, card = $("#dishCard");
+      const miss = (d.op || []).findIndex((g, gi) => g.req && !cur.sel[gi].length);
+      if (miss >= 0) { const o = $(`.opt[data-g="${miss}"]`, card); o.classList.remove("shake"); void o.offsetWidth; o.classList.add("shake"); o.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+      addLine(cur.did, dishOpts().map(o => ({ n: o.n, p: o.p || 0 })), $("#dNote").value.trim(), cur.qty); closeSheets();
+    }
+    else if (a === "coupon") {
+      const inp = $("#cupon"), m = $("#cupMsg");
+      const btn = t; const done = () => { const cs = $("#coSum"); if (cs) cs.innerHTML = summaryHTML(); paintCartBits(); };
+      if (S.coupon) { S.coupon = null; save("cc_coupon", null); inp.value = ""; m.className = "addr-msg"; m.textContent = "Cupón quitado."; btn.textContent = "Aplicar"; done(); return; }
+      const c = inp.value.trim().toUpperCase();
+      if (!CUPONES[c]) { m.className = "addr-msg no"; m.textContent = "Ese cupón no existe."; return; }
+      if (totals().sub < CUPONES[c].min) { m.className = "addr-msg no"; m.textContent = `Este cupón es para pedidos desde ${eur(CUPONES[c].min)}.`; return; }
+      S.coupon = c; save("cc_coupon", c); inp.value = c; m.className = "addr-msg ok"; m.textContent = "✅ " + CUPONES[c].t; btn.textContent = "Quitar"; done(); toast("🏷️ Cupón aplicado");
+    }
+    else if (a === "submitco") { if (Date.now() - lastSubmit > 700) { lastSubmit = Date.now(); $("#coForm").requestSubmit(); } }
+    else if (a === "call") toast("📞 En la versión real podrás llamar o escribir a tu repartidor");
+    else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); toast("¡Gracias por tu valoración!"); }
+    else if (a === "reorder") { S.order.lines.forEach(l => DISH[l.did] && addLine(l.did, l.opts || [], l.note || "", l.q)); location.hash = "#/pedido"; }
+    else if (a === "soon") toast("📩 Pronto abriremos el formulario. ¡Gracias por tu interés!");
   });
-
-  const open = on => { $("#drawer").classList.toggle("on", on); $("#veil").classList.toggle("on", on); };
-  $("#openCart").onclick = () => open(true);
-  $("#closeCart").onclick = $("#veil").onclick = () => open(false);
-  document.addEventListener("keydown", e => e.key === "Escape" && open(false));
-
-  const f = $("#checkout");
-  const cpGuardado = localStorage.getItem("cc_cp");
-  if (cpGuardado) f.cp.value = cpGuardado;
-  f.addEventListener("submit", e => {
-    e.preventDefault();
-    const err = $("#err"); err.textContent = "";
-    const cp = f.cp.value.trim(), tel = f.tel.value.replace(/\D/g, "");
-    if (tel.length < 9) { err.textContent = "Revisa el teléfono."; return; }
-    if (!zonaDe(cp)) { err.textContent = `Aún no repartimos en el código postal ${cp || "indicado"}.`; return; }
-    const s = subtotal(), total = s + envio(s);
-    $("#doneTxt").textContent = `Gracias, ${f.nombre.value.trim()}. Total ${eur(total)} (${f.pago.value}). Te avisaremos al ${f.tel.value.trim()} con el enlace para seguir tu pedido.`;
-    $("#done").hidden = false;
-    cart = {}; save(); render(); open(false);
-    f.notas.value = "";
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") { closeSheets(); openDrawer(false); $("#sres").hidden = true; }
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[role=button][data-act]")) { e.preventDefault(); e.target.click(); }
   });
-  $("#doneOk").onclick = () => ($("#done").hidden = true);
-
+  $("#veil").onclick = () => openDrawer(false);
+  $$(".sheet").forEach(s => s.addEventListener("click", e => { if (e.target === s) closeSheets(); }));
+  $("#cartBtn").onclick = () => openDrawer(true);
+  $("#cartbarBtn").onclick = () => openDrawer(true);
+  $("#addrBtn").onclick = openAddr;
+  $("#loginBtn").onclick = () => toast("👤 Pronto podrás crear tu cuenta y guardar tus direcciones");
+  $("#addrForm").onsubmit = e => {
+    e.preventDefault(); const cp = $("#addrCp").value.trim(), m = $("#addrMsg");
+    if (!/^\d{5}$/.test(cp)) { m.className = "addr-msg no"; m.textContent = "Escribe un código postal de 5 números."; return; }
+    const z = setAddr(cp, $("#addrStreet").value.trim());
+    if (!z) { m.className = "addr-msg no"; m.textContent = `😔 Aún no llegamos a ${cp}. Estamos creciendo, ¡pronto!`; return; }
+    closeSheets(); toast(`📍 Entregaremos en ${z.muni}`); route_();
+  };
+  const q = $("#q"); let qT;
+  q.addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => search(q.value), 120); });
+  q.addEventListener("focus", () => q.value && search(q.value));
+  $("#tabbar").addEventListener("click", e => {
+    const a = e.target.closest("a"); if (!a) return;
+    if (a.dataset.t === "buscar") { e.preventDefault(); const sb = $("#searchBox"); sb.classList.toggle("open"); if (sb.classList.contains("open")) { window.scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => q.focus(), 200); } }
+  });
+  window.addEventListener("hashchange", route_);
   $("#year").textContent = new Date().getFullYear();
-  render();
+  paintAddr();
+  route_();
 })();

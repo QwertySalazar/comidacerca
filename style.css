@@ -467,3 +467,9 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
 
 .zonas>*,.r-layout>*,.co>*,.tr>*,.two>*{min-width:0}
 .hero-form input{width:100%}
+/* Tienda real */
+.pie [hidden],.aviso[hidden]{display:none}
+.rate.new::before{content:none}
+.rate.new{background:var(--r3);color:var(--r2);border-radius:6px;padding:0 .4rem;font-size:.8rem}
+.closed-note{margin-top:.6rem;background:#fff6e0;color:#7a5200;border-radius:12px;padding:.55rem .8rem;font-size:.9rem;font-weight:600;max-width:520px}
+.legal p{line-height:1.6;max-width:760px}

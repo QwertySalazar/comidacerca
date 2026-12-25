@@ -1,0 +1,10 @@
+{
+  "name": "comidacerca-api",
+  "version": "1.0.0",
+  "description": "Servidor de ComidaCerca: catálogo, pedidos y panel de administración",
+  "main": "app.js",
+  "scripts": { "start": "node app.js" },
+  "dependencies": { "mysql2": "^3.11.0" },
+  "license": "UNLICENSED",
+  "private": true
+}

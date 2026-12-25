@@ -1,0 +1,492 @@
+// Servidor de ComidaCerca: catálogo público, pedidos y panel de administración.
+"use strict";
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const db = require("./db");
+const A = require("./auth");
+const { q, one } = db;
+
+const BASE = (process.env.BASE_PATH || "/comidacerca/api").replace(/\/$/, "");
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
+const STATUS = ["nuevo", "en_cocina", "preparando", "listo", "en_camino", "entregado"];
+const STAMP = { en_cocina: "accepted_at", preparando: "preparing_at", listo: "ready_at", en_camino: "out_at", entregado: "delivered_at", cancelado: "cancelled_at" };
+const PAYS = { efectivo: "Efectivo", tarjeta: "Tarjeta (datáfono)", bizum: "Bizum" };
+
+// ---------- Utilidades HTTP
+class E extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+const bad = m => new E(400, m);
+function send(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin" });
+  res.end(body);
+}
+function readBody(req, limit) {
+  return new Promise((ok, ko) => {
+    let n = 0; const chunks = [];
+    req.on("data", c => { n += c.length; if (n > limit) { ko(new E(413, "Demasiado grande")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { if (!n) return ok({}); try { ok(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch (e) { ko(bad("JSON no válido")); } });
+    req.on("error", ko);
+  });
+}
+const ipOf = req => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+const bearer = req => { const h = req.headers.authorization || ""; return h.startsWith("Bearer ") ? h.slice(7).trim() : ""; };
+
+// ---------- Validación
+const str = (v, max, req, label) => { v = v == null ? "" : String(v).trim(); if (req && !v) throw bad(`Falta: ${label}`); if (v.length > max) throw bad(`${label}: máximo ${max} caracteres`); return v; };
+const num = (v, label, { min = -1e9, max = 1e9, nullable = false } = {}) => {
+  if ((v === "" || v == null) && nullable) return null;
+  const n = Number(String(v).replace(",", ".")); if (!isFinite(n) || n < min || n > max) throw bad(`${label}: número no válido`); return n;
+};
+const bool = v => (v === true || v === 1 || v === "1" || v === "true" || v === "on") ? 1 : 0;
+const img = v => { v = str(v, 255, false, "Imagen"); if (v && !/^(uploads\/[a-z0-9_-]+\.(webp|jpg|png)|img\/[a-z0-9_-]+\.webp|https:\/\/[^\s"'<>]+)$/i.test(v)) throw bad("Imagen no válida"); return v; };
+const color = v => { v = str(v || "#1d1a17", 9, false, "Color"); if (!/^#[0-9a-f]{6}$/i.test(v)) throw bad("Color no válido"); return v; };
+function options(v) {
+  let g = v; if (typeof g === "string") { try { g = JSON.parse(g || "[]"); } catch (e) { throw bad("Opciones no válidas"); } }
+  if (!Array.isArray(g)) g = [];
+  if (g.length > 12) throw bad("Máximo 12 grupos de opciones");
+  return JSON.stringify(g.map(x => {
+    const items = (Array.isArray(x.items) ? x.items : []).slice(0, 30).map(it => ({ n: str(it.n, 60, true, "Nombre de opción"), p: Math.round(num(it.p || 0, "Precio de opción", { min: 0, max: 999 }) * 100) / 100 }));
+    if (!items.length) throw bad(`El grupo «${x.t || ""}» no tiene opciones`);
+    const tipo = x.tipo === "varios" ? "varios" : "uno";
+    return { t: str(x.t, 60, true, "Nombre del grupo"), tipo, req: tipo === "uno" && !!x.req, max: tipo === "varios" ? Math.max(1, Math.min(items.length, parseInt(x.max) || items.length)) : 1, items };
+  }));
+}
+function coerce(type, v, label) {
+  const [t, extra] = type.split(":");
+  const reqd = t.endsWith("*"), base = t.replace(/[*?]$/, ""), nullable = t.endsWith("?");
+  switch (base) {
+    case "str": return str(v, +extra || 255, reqd, label);
+    case "text": return str(v, 2000, reqd, label);
+    case "int": return nullable && (v === "" || v == null) ? null : Math.round(num(v ?? 0, label, { min: -1e6, max: 1e7 }));
+    case "num": return num(v, label, { nullable: true });
+    case "money": return Math.round(num(v || 0, label, { min: 0, max: 99999 }) * 100) / 100;
+    case "bool": return bool(v);
+    case "img": return img(v);
+    case "color": return color(v);
+    case "json": return JSON.stringify(Array.isArray(v) ? v.map(x => String(x).slice(0, 40)).slice(0, 30) : []);
+    case "options": return options(v);
+    case "enum": { const ok = extra.split(","); if (!ok.includes(v)) throw bad(`${label}: valor no válido`); return v; }
+    case "code": { v = str(v, 30, true, label).toUpperCase(); if (!/^[A-Z0-9_-]{3,30}$/.test(v)) throw bad("Código: solo letras, números y guiones (3-30)"); return v; }
+    case "date": { if (!v) return null; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw bad(`${label}: fecha no válida`); return v; }
+    default: throw new Error("tipo " + type);
+  }
+}
+
+// ---------- Entidades editables desde el panel
+const ENT = {
+  kitchens: { perm: "cocinas", label: "cocina", order: "active DESC, name", f: { name: "str*:120", address: "str:255", phone: "str:30", lat: "num?", lon: "num?", active: "bool" } },
+  categories: { perm: "carta", label: "categoría", order: "sort, id", f: { name: "str*:80", image: "img", sort: "int", active: "bool" } },
+  brands: { perm: "carta", label: "marca", order: "sort, id", f: { name: "str*:120", tipo: "str:120", color: "color", cover: "img", cats: "json", envio: "money", minimo: "money", t_min: "int", t_max: "int", promo: "str:80", featured: "bool", active: "bool", sort: "int" } },
+  dishes: { perm: "carta", label: "plato", order: "brand_id, sort, id", filter: ["brand_id"], f: { brand_id: "int", section: "str*:80", name: "str*:120", descr: "text", price: "money", image: "img", tag: "str:40", popular: "bool", active: "bool", sort: "int", options: "options" } },
+  promos: { perm: "ofertas", label: "oferta", order: "sort, id", f: { title: "str*:80", subtitle: "str:140", image: "img", brand_id: "int?", color: "color", active: "bool", sort: "int" } },
+  coupons: { perm: "ofertas", label: "cupón", order: "active DESC, code", f: { code: "code*", kind: "enum:fijo,pct", value: "money", min: "money", max_uses: "int?", expires: "date?", active: "bool" } }
+};
+const LABELS = { name: "Nombre", address: "Dirección", phone: "Teléfono", title: "Título", section: "Sección", code: "Código", price: "Precio", value: "Valor" };
+
+// ---------- Utilidades de negocio
+const km = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b.lat - a.lat) * t, dLo = (b.lon - a.lon) * t; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
+const r2 = n => Math.round(n * 100) / 100;
+const madridOffsetMin = () => { const d = new Date(); const m = new Date(d.toLocaleString("en-US", { timeZone: "Europe/Madrid" })); const u = new Date(d.toLocaleString("en-US", { timeZone: "UTC" })); return Math.round((m - u) / 60000); };
+const madridDayStartUTC = (daysAgo = 0) => { const off = madridOffsetMin(); const now = new Date(Date.now() + off * 60000); now.setUTCHours(0, 0, 0, 0); return new Date(now.getTime() - off * 60000 - daysAgo * 86400000).toISOString().slice(0, 19).replace("T", " "); };
+const orderCode = id => "#" + (1000 + id);
+function parseItems(o) { try { return JSON.parse(o.items || "[]"); } catch (e) { return []; } }
+
+async function couponCheck(code, sub) {
+  code = String(code || "").trim().toUpperCase(); if (!code) return null;
+  const c = await one("SELECT * FROM coupons WHERE code = ? AND active = 1", [code]);
+  if (!c) throw bad("Ese cupón no existe");
+  if (c.expires && c.expires < new Date().toISOString().slice(0, 10)) throw bad("Ese cupón ha caducado");
+  if (c.max_uses != null && c.uses >= c.max_uses) throw bad("Ese cupón ya se ha agotado");
+  if (sub < +c.min) throw bad(`Este cupón es para pedidos desde ${(+c.min).toFixed(2).replace(".", ",")} €`);
+  const desc = c.kind === "pct" ? r2(sub * Math.min(100, +c.value) / 100) : Math.min(sub, +c.value);
+  return { code: c.code, desc, kind: c.kind, value: +c.value, min: +c.min, txt: c.kind === "pct" ? `${+c.value} % de descuento` : `${(+c.value).toFixed(2).replace(".", ",")} € de descuento` };
+}
+
+// ---------- Rutas públicas
+async function catalog() {
+  const s = await db.settings();
+  const [brands, dishes, cats, promos, kitchens, zones, ratings] = await Promise.all([
+    q("SELECT * FROM brands WHERE active = 1 ORDER BY sort, id"),
+    q("SELECT d.* FROM dishes d JOIN brands b ON b.id = d.brand_id WHERE d.active = 1 AND b.active = 1 ORDER BY d.sort, d.id"),
+    q("SELECT id, name, image FROM categories WHERE active = 1 ORDER BY sort, id"),
+    q("SELECT title, subtitle, image, brand_id, color FROM promos WHERE active = 1 ORDER BY sort, id"),
+    q("SELECT id, name, lat, lon FROM kitchens WHERE active = 1"),
+    q("SELECT cp, muni, lat, lon FROM zones WHERE active = 1 AND kitchen_id IS NOT NULL ORDER BY cp"),
+    q("SELECT items, rating FROM orders WHERE rating IS NOT NULL ORDER BY id DESC LIMIT 2000")
+  ]);
+  const rate = {};
+  ratings.forEach(o => { const seen = new Set(parseItems(o).map(i => i.bid)); seen.forEach(b => { (rate[b] = rate[b] || { s: 0, n: 0 }); rate[b].s += o.rating; rate[b].n++; }); });
+  const Z = {}; zones.forEach(z => (Z[z.cp] = [z.muni, z.lat, z.lon]));
+  let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
+  return {
+    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad },
+    restaurantes: brands.map(b => {
+      let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
+      const rt = rate[b.id];
+      return { id: "m" + b.id, bid: b.id, nombre: b.name, tipo: b.tipo, cat: cats.map(String), cover: b.cover, color: b.color, envio: +b.envio, minimo: +b.minimo, tiempo: [b.t_min, b.t_max], promo: b.promo, destacado: !!b.featured, rating: rt ? Math.round(rt.s / rt.n * 10) / 10 : null, opiniones: rt ? rt.n : 0,
+        platos: dishes.filter(d => d.brand_id === b.id).map(d => { let op = []; try { op = JSON.parse(d.options || "[]"); } catch (e) {} return { id: "d" + d.id, sec: d.section || "Carta", n: d.name, d: d.descr || "", p: +d.price, img: d.image, pop: !!d.popular, tag: d.tag, op }; }) };
+    }).filter(r => r.platos.length),
+    categorias: cats.map(c => ({ id: String(c.id), n: c.name, img: c.image })),
+    promos: promos.map(p => ({ t: p.title, s: p.subtitle, img: p.image, r: p.brand_id ? "m" + p.brand_id : null, c: p.color })),
+    cocinas: kitchens.filter(k => k.lat != null && k.lon != null).map(k => ({ n: k.name, lat: k.lat, lon: k.lon })),
+    zonas: Z
+  };
+}
+
+const orderLimit = new Map();
+async function createOrder(b, ip) {
+  const s = await db.settings();
+  if (s.abierto !== "1") throw bad("Ahora mismo estamos cerrados. Vuelve más tarde.");
+  const lim = orderLimit.get(ip) || []; const recent = lim.filter(t => Date.now() - t < 10 * 60000);
+  if (recent.length >= 5) throw new E(429, "Demasiados pedidos seguidos. Espera unos minutos.");
+  const customer = str(b.nombre, 80, true, "Nombre");
+  const phone = str(b.tel, 20, true, "Teléfono"); if (phone.replace(/\D/g, "").length < 9) throw bad("Revisa el teléfono");
+  const address = str(b.dir, 160, true, "Dirección"), floor = str(b.piso, 60, false, "Piso"), notes = str(b.notas, 300, false, "Notas");
+  const cp = str(b.cp, 5, true, "Código postal");
+  const zone = await one("SELECT * FROM zones WHERE cp = ? AND active = 1", [cp]);
+  if (!zone || !zone.kitchen_id) throw bad(`Aún no repartimos en el código postal ${cp}`);
+  let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
+  const pay = String(b.pago || ""); if (!pagos.includes(pay) || !PAYS[pay]) throw bad("Elige una forma de pago");
+  const when = b.cuando === "ya" || !b.cuando ? "ya" : String(b.cuando); if (when !== "ya" && !/^\d{2}:\d{2}$/.test(when)) throw bad("Hora no válida");
+  const tip = num(b.tip || 0, "Propina", { min: 0, max: 20 });
+  const items = Array.isArray(b.items) ? b.items.slice(0, 60) : []; if (!items.length) throw bad("El pedido está vacío");
+  const ids = [...new Set(items.map(i => parseInt(String(i.did).replace(/^d/, ""))).filter(Boolean))];
+  const ds = ids.length ? await q(`SELECT d.*, b.name AS bname, b.envio, b.minimo, b.t_max, b.active AS bact FROM dishes d JOIN brands b ON b.id = d.brand_id WHERE d.id IN (${ids.map(() => "?").join(",")})`, ids) : [];
+  const D = {}; ds.forEach(d => (D[d.id] = d));
+  const lines = []; let sub = 0;
+  for (const it of items) {
+    const d = D[parseInt(String(it.did).replace(/^d/, ""))];
+    if (!d || !d.active || !d.bact) throw bad("Algún plato ya no está disponible. Revisa tu pedido.");
+    const qty = Math.round(num(it.qty, "Cantidad", { min: 1, max: 50 }));
+    let groups = []; try { groups = JSON.parse(d.options || "[]"); } catch (e) {}
+    const chosen = (Array.isArray(it.opts) ? it.opts : []).map(o => String(o.n || o));
+    const picked = []; let extra = 0;
+    groups.forEach(g => {
+      const sel = g.items.filter(x => chosen.includes(x.n));
+      if (g.tipo === "uno" && sel.length > 1) throw bad(`«${d.name}»: elige solo una opción en ${g.t}`);
+      if (g.req && !sel.length) throw bad(`«${d.name}»: falta elegir ${g.t}`);
+      if (g.tipo === "varios" && sel.length > g.max) throw bad(`«${d.name}»: máximo ${g.max} en ${g.t}`);
+      sel.forEach(x => { picked.push({ n: x.n, p: +x.p || 0 }); extra += +x.p || 0; });
+    });
+    const unit = r2(+d.price + extra);
+    lines.push({ did: "d" + d.id, bid: d.brand_id, n: d.name, brand: d.bname, q: qty, opts: picked, note: str(it.note, 140, false, "Nota"), unit, t: r2(unit * qty) });
+    sub += unit * qty;
+  }
+  sub = r2(sub);
+  const brandsIn = [...new Set(lines.map(l => l.bid))].map(id => ds.find(d => d.brand_id === id));
+  const minimo = Math.max(...brandsIn.map(x => +x.minimo));
+  if (sub < minimo) throw bad(`El pedido mínimo es ${minimo.toFixed(2).replace(".", ",")} €`);
+  const envioGratis = +s.envio_gratis || 0;
+  const delivery = envioGratis && sub >= envioGratis ? 0 : Math.max(...brandsIn.map(x => +x.envio));
+  const service = +s.servicio || 0;
+  const cup = b.cupon ? await couponCheck(b.cupon, sub) : null;
+  const discount = cup ? cup.desc : 0;
+  const total = r2(Math.max(0, sub + delivery + service - discount + tip));
+  let kitchen = await one("SELECT * FROM kitchens WHERE id = ? AND active = 1", [zone.kitchen_id]);
+  if (!kitchen) {
+    const ks = await q("SELECT * FROM kitchens WHERE active = 1");
+    if (!ks.length) throw bad("Ahora mismo no hay cocinas disponibles");
+    kitchen = zone.lat != null ? ks.filter(k => k.lat != null).sort((a, c) => km(zone, a) - km(zone, c))[0] || ks[0] : ks[0];
+  }
+  const token = crypto.randomBytes(16).toString("hex");
+  const lat = zone.lat != null ? zone.lat + (Math.random() - 0.5) * 0.006 : null, lon = zone.lon != null ? zone.lon + (Math.random() - 0.5) * 0.008 : null;
+  const etaMax = Math.max(...brandsIn.map(x => +x.t_max || 35));
+  const r = await q(`INSERT INTO orders (token, status, kitchen_id, customer, phone, address, floor, cp, muni, lat, lon, notes, when_txt, pay_method, change_for, items, subtotal, delivery, service, discount, tip, total, coupon, eta_max, ip, created_at)
+    VALUES (?, 'nuevo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+    [token, kitchen.id, customer, phone, address, floor, cp, zone.muni, lat, lon, notes, when, pay, str(b.cambio, 20, false, "Cambio"), JSON.stringify(lines), sub, delivery, service, discount, tip, total, cup ? cup.code : null, etaMax, ip]);
+  if (cup) await q("UPDATE coupons SET uses = uses + 1 WHERE code = ?", [cup.code]);
+  recent.push(Date.now()); orderLimit.set(ip, recent);
+  return { token, code: orderCode(r.insertId), total };
+}
+async function publicOrder(token) {
+  if (!/^[a-f0-9]{32}$/.test(token)) throw new E(404, "Pedido no encontrado");
+  const o = await one("SELECT o.*, k.name AS kname, k.lat AS klat, k.lon AS klon, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id WHERE o.token = ?", [token]);
+  if (!o) throw new E(404, "Pedido no encontrado");
+  return { code: orderCode(o.id), status: o.status, cancel_reason: o.cancel_reason, created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, delivered_at: o.delivered_at, cancelled_at: o.cancelled_at,
+    kitchen: { n: o.kname || "Cocina", lat: o.klat, lon: o.klon }, dest: { lat: o.lat, lon: o.lon }, rider: o.rname ? o.rname.split(" ")[0] : null,
+    lines: parseItems(o).map(l => ({ q: l.q, n: l.n, t: l.t, did: l.did, opts: l.opts, note: l.note })), total: +o.total, pago: PAYS[o.pay_method] || o.pay_method,
+    dir: o.address + (o.floor ? ", " + o.floor : ""), cp: o.cp, muni: o.muni, eta_max: o.eta_max, rating: o.rating, now: new Date().toISOString().slice(0, 19).replace("T", " ") };
+}
+
+// ---------- Panel
+function need(user, perm) { if (!user) throw new E(401, "Inicia sesión"); if (perm && !A.permsOf(user).includes(perm)) throw new E(403, "No tienes permiso para esto"); }
+const has = (u, p) => A.permsOf(u).includes(p);
+
+async function listOrders(user, qs) {
+  const isMgr = has(user, "pedidos"), isRider = has(user, "reparto");
+  if (!isMgr && !isRider) throw new E(403, "No tienes permiso para ver pedidos");
+  const w = [], p = [];
+  const view = qs.get("view") || "activos";
+  if (view === "activos") w.push("o.status NOT IN ('entregado','cancelado')");
+  else if (view === "hoy") { w.push("o.created_at >= ?"); p.push(madridDayStartUTC()); }
+  else if (view === "semana") { w.push("o.created_at >= ?"); p.push(madridDayStartUTC(6)); }
+  if (!isMgr) { w.push("o.rider_id = ?"); p.push(user.id); }
+  else if (user.kitchen_id && !user.is_owner) { w.push("o.kitchen_id = ?"); p.push(user.kitchen_id); }
+  const k = parseInt(qs.get("kitchen")); if (k && isMgr) { w.push("o.kitchen_id = ?"); p.push(k); }
+  const s = qs.get("q"); if (s) { w.push("(o.customer LIKE ? OR o.phone LIKE ? OR o.address LIKE ? OR o.id = ?)"); const like = "%" + s.slice(0, 40) + "%"; p.push(like, like, like, (parseInt(s.replace(/\D/g, "")) || 0) - 1000); }
+  const rows = await q(`SELECT o.*, k.name AS kname, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id
+    ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY o.id DESC LIMIT 300`, p);
+  return rows.map(o => ({ ...o, code: orderCode(o.id), items: parseItems(o), token: undefined, ip: undefined, pay_label: PAYS[o.pay_method] || o.pay_method }));
+}
+async function setStatus(user, id, status, reason) {
+  const o = await one("SELECT * FROM orders WHERE id = ?", [id]); if (!o) throw new E(404, "Pedido no encontrado");
+  const isMgr = has(user, "pedidos");
+  if (!isMgr) { if (!has(user, "reparto") || o.rider_id !== user.id || !["en_camino", "entregado"].includes(status)) throw new E(403, "No puedes cambiar este pedido"); }
+  else if (user.kitchen_id && !user.is_owner && o.kitchen_id !== user.kitchen_id) throw new E(403, "Este pedido es de otra cocina");
+  if (status !== "cancelado" && !STATUS.includes(status)) throw bad("Estado no válido");
+  if (status === "cancelado" && !str(reason, 200, false, "Motivo")) throw bad("Escribe el motivo de la cancelación");
+  const sets = ["status = ?"], p = [status];
+  if (STAMP[status]) sets.push(`${STAMP[status]} = COALESCE(${STAMP[status]}, UTC_TIMESTAMP())`);
+  // Al avanzar se rellenan también los pasos intermedios
+  const idx = STATUS.indexOf(status);
+  STATUS.slice(1, Math.max(1, idx)).forEach(st => sets.push(`${STAMP[st]} = COALESCE(${STAMP[st]}, UTC_TIMESTAMP())`));
+  if (status === "cancelado") { sets.push("cancel_reason = ?"); p.push(str(reason, 200, true, "Motivo")); }
+  p.push(id);
+  await q(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`, p);
+}
+async function stats(user) {
+  const t0 = madridDayStartUTC(), w0 = madridDayStartUTC(6);
+  const kf = user.kitchen_id && !user.is_owner ? " AND kitchen_id = " + parseInt(user.kitchen_id) : "";
+  const today = await one(`SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status <> 'cancelado' THEN total END),0) ventas, SUM(status = 'cancelado') canc, SUM(status NOT IN ('entregado','cancelado')) activos FROM orders WHERE created_at >= ?${kf}`, [t0]);
+  const week = await q(`SELECT DATE(CONVERT_TZ(created_at, '+00:00', ?)) d, COUNT(*) n, COALESCE(SUM(CASE WHEN status <> 'cancelado' THEN total END),0) v FROM orders WHERE created_at >= ?${kf} GROUP BY d ORDER BY d`, [(madridOffsetMin() >= 0 ? "+" : "-") + String(Math.floor(Math.abs(madridOffsetMin()) / 60)).padStart(2, "0") + ":" + String(Math.abs(madridOffsetMin()) % 60).padStart(2, "0"), w0]);
+  const recent = await q(`SELECT items FROM orders WHERE created_at >= ? AND status <> 'cancelado'${kf}`, [w0]);
+  const top = {}; recent.forEach(o => parseItems(o).forEach(l => { top[l.n] = (top[l.n] || 0) + l.q; }));
+  const counts = await one(`SELECT (SELECT COUNT(*) FROM kitchens WHERE active=1) kitchens, (SELECT COUNT(*) FROM zones WHERE active=1 AND kitchen_id IS NOT NULL) zones, (SELECT COUNT(*) FROM brands WHERE active=1) brands,
+    (SELECT COUNT(*) FROM dishes WHERE active=1) dishes, (SELECT COUNT(*) FROM users WHERE active=1) users, (SELECT COUNT(*) FROM categories WHERE active=1) cats`);
+  const rating = await one(`SELECT AVG(rating) r, COUNT(rating) n FROM orders WHERE rating IS NOT NULL${kf}`);
+  return { today: { n: +today.n, ventas: +today.ventas, canc: +today.canc || 0, activos: +today.activos || 0 }, week, top: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 8), counts, rating: rating.n ? { r: Math.round(rating.r * 10) / 10, n: rating.n } : null, abierto: (await db.settings()).abierto === "1" };
+}
+
+async function saveUser(me, id, b) {
+  const myPerms = A.permsOf(me);
+  const target = id ? await one("SELECT * FROM users WHERE id = ?", [id]) : null;
+  if (id && !target) throw new E(404, "Usuario no encontrado");
+  if (target && target.is_owner && !me.is_owner) throw new E(403, "Solo el propietario puede editar su cuenta");
+  const name = str(b.name, 120, true, "Nombre");
+  const username = str(b.username, 60, true, "Usuario").toLowerCase();
+  if (!/^[a-z0-9._-]{3,60}$/.test(username)) throw bad("Usuario: 3-60 letras, números, punto o guion, sin espacios");
+  const dup = await one("SELECT id FROM users WHERE username = ? AND id <> ?", [username, id || 0]); if (dup) throw bad("Ese usuario ya existe");
+  let perms = (Array.isArray(b.perms) ? b.perms : []).filter(x => A.ALL.includes(x));
+  const prev = target ? A.permsOf(target) : [];
+  // Solo puedes dar o quitar permisos que tú tienes
+  perms = A.ALL.filter(p => myPerms.includes(p) ? perms.includes(p) : prev.includes(p));
+  const kitchen_id = b.kitchen_id ? parseInt(b.kitchen_id) || null : null;
+  const active = target && target.is_owner ? 1 : bool(b.active ?? 1);
+  if (target && target.id === me.id && !active) throw bad("No puedes desactivar tu propia cuenta");
+  const role = str(b.role, 40, false, "Rol"), phone = str(b.phone, 30, false, "Teléfono");
+  const pw = b.password ? String(b.password) : "";
+  if (!id && pw.length < 8) throw bad("La contraseña debe tener al menos 8 caracteres");
+  if (pw && pw.length < 8) throw bad("La contraseña debe tener al menos 8 caracteres");
+  if (id) {
+    await q("UPDATE users SET name=?, username=?, perms=?, kitchen_id=?, active=?, role=?, phone=? WHERE id=?", [name, username, JSON.stringify(perms), kitchen_id, active, role, phone, id]);
+    if (pw) { await q("UPDATE users SET pass=? WHERE id=?", [A.hash(pw), id]); if (id !== me.id) await q("DELETE FROM sessions WHERE user_id=?", [id]); }
+    if (!active) await q("DELETE FROM sessions WHERE user_id=?", [id]);
+    return id;
+  }
+  const r = await q("INSERT INTO users (username, name, pass, role, perms, kitchen_id, phone, active, created_at) VALUES (?,?,?,?,?,?,?,?, UTC_TIMESTAMP())", [username, name, A.hash(pw), role, JSON.stringify(perms), kitchen_id, phone, active]);
+  return r.insertId;
+}
+
+async function upload(b) {
+  const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ""));
+  if (!m) throw bad("Imagen no válida (usa JPG, PNG o WebP)");
+  const buf = Buffer.from(m[2], "base64"); if (buf.length > 4 * 1024 * 1024) throw bad("La imagen pesa demasiado (máx. 4 MB)");
+  const sig = buf.subarray(0, 12).toString("hex");
+  const okSig = (m[1] === "png" && sig.startsWith("89504e47")) || (m[1] === "jpeg" && sig.startsWith("ffd8ff")) || (m[1] === "webp" && sig.startsWith("52494646") && sig.slice(16, 24) === "57454250");
+  if (!okSig) throw bad("El archivo no es una imagen válida");
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const name = Date.now().toString(36) + "-" + crypto.randomBytes(6).toString("hex") + "." + (m[1] === "jpeg" ? "jpg" : m[1]);
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  return "uploads/" + name;
+}
+
+async function loadDemo() {
+  const n = await one("SELECT (SELECT COUNT(*) FROM brands) b, (SELECT COUNT(*) FROM kitchens) k");
+  if (n.b || n.k) throw bad("Solo se pueden cargar los datos de ejemplo con la tienda vacía (sin marcas ni cocinas)");
+  const D = JSON.parse(fs.readFileSync(path.join(__dirname, "demo_data.json"), "utf8"));
+  const kIds = [];
+  for (const k of D.cocinas) { const r = await q("INSERT INTO kitchens (name, address, lat, lon, active) VALUES (?,?,?,?,1)", [k.n, k.a || "", k.lat, k.lon]); kIds.push({ id: r.insertId, ...k }); }
+  for (const [cp, [muni, lat, lon]] of Object.entries(D.zonas)) {
+    const k = kIds.slice().sort((a, b) => km({ lat, lon }, a) - km({ lat, lon }, b))[0];
+    await q("INSERT IGNORE INTO zones (cp, muni, lat, lon, kitchen_id, active) VALUES (?,?,?,?,?,1)", [cp, muni, lat, lon, k.id]);
+  }
+  const catId = {};
+  for (const [i, c] of D.categorias.entries()) { const r = await q("INSERT INTO categories (name, image, sort, active) VALUES (?,?,?,1)", [c.n, "img/" + c.img + ".webp", i]); catId[c.id] = r.insertId; }
+  const brandId = {};
+  for (const [i, r] of D.restaurantes.entries()) {
+    const x = await q("INSERT INTO brands (name, tipo, color, cover, cats, envio, minimo, t_min, t_max, promo, featured, active, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+      [r.nombre, r.tipo, r.color, "img/" + r.cover + ".webp", JSON.stringify(r.cat.map(c => String(catId[c])).filter(Boolean)), r.envio, r.minimo, r.tiempo[0], r.tiempo[1], r.promo || "", r.destacado ? 1 : 0, i]);
+    brandId[r.id] = x.insertId;
+    for (const [j, d] of r.platos.entries()) await q("INSERT INTO dishes (brand_id, section, name, descr, price, image, tag, popular, active, sort, options) VALUES (?,?,?,?,?,?,?,?,1,?,?)",
+      [x.insertId, d.sec, d.n, d.d, d.p, "img/" + d.img + ".webp", d.tag || "", d.pop ? 1 : 0, j, JSON.stringify(d.op || [])]);
+  }
+  for (const [i, p] of D.promos.entries()) await q("INSERT INTO promos (title, subtitle, image, brand_id, color, active, sort) VALUES (?,?,?,?,?,1,?)", [p.t, p.s, "img/" + p.img + ".webp", p.r ? brandId[p.r] : null, p.c, i]);
+  for (const [code, c] of Object.entries(D.cupones)) await q("INSERT IGNORE INTO coupons (code, kind, value, min, active) VALUES (?,?,?,?,1)", [code, c.pct ? "pct" : "fijo", c.pct || c.v, c.min || 0]);
+  return { kitchens: kIds.length, zones: Object.keys(D.zonas).length, brands: D.restaurantes.length };
+}
+
+// ---------- Router
+async function route(req, res) {
+  const u = new URL(req.url, "http://x");
+  let p = u.pathname; if (p.startsWith(BASE)) p = p.slice(BASE.length); p = p.replace(/\/+$/, "") || "/";
+  const M = req.method, seg = p.split("/").filter(Boolean);
+  const body = () => readBody(req, p === "/admin/upload" ? 6 * 1024 * 1024 : 300 * 1024);
+  const auth = async () => A.userFromToken(bearer(req));
+
+  if (p === "/health") { const r = await one("SELECT COUNT(*) n FROM users"); return send(res, 200, { status: "ok", users: r.n }); }
+  // Público
+  if (p === "/public/catalog" && M === "GET") return send(res, 200, await catalog());
+  if (p === "/public/coupon" && M === "POST") { const b = await body(); return send(res, 200, await couponCheck(b.code, num(b.subtotal || 0, "Subtotal", { min: 0 }))); }
+  if (p === "/public/orders" && M === "POST") return send(res, 201, await createOrder(await body(), ipOf(req)));
+  if (seg[0] === "public" && seg[1] === "orders" && seg[2] && M === "GET" && !seg[3]) return send(res, 200, await publicOrder(seg[2]));
+  if (seg[0] === "public" && seg[1] === "orders" && seg[3] === "rate" && M === "POST") {
+    const b = await body(); const st = Math.round(num(b.stars, "Valoración", { min: 1, max: 5 }));
+    await q("UPDATE orders SET rating = ? WHERE token = ? AND status = 'entregado' AND rating IS NULL", [st, String(seg[2]).slice(0, 32)]);
+    return send(res, 200, { ok: true });
+  }
+  // Acceso
+  if (p === "/auth/login" && M === "POST") {
+    const b = await body(); const username = str(b.username, 60, true, "Usuario").toLowerCase(); const key = ipOf(req) + "|" + username;
+    if (A.tooMany(key)) throw new E(429, "Demasiados intentos. Espera 15 minutos.");
+    const usr = await one("SELECT * FROM users WHERE username = ?", [username]);
+    if (!usr || !usr.active || !A.verify(String(b.password || ""), usr.pass)) { A.fail(key); throw new E(401, "Usuario o contraseña incorrectos"); }
+    A.ok(key); await q("UPDATE users SET last_login = UTC_TIMESTAMP() WHERE id = ?", [usr.id]);
+    return send(res, 200, { token: await A.createSession(usr.id), user: A.publicUser(usr) });
+  }
+  if (p === "/auth/logout" && M === "POST") { await A.endSession(bearer(req)); return send(res, 200, { ok: true }); }
+  const user = await auth();
+  if (p === "/auth/me") { need(user); return send(res, 200, { user: A.publicUser(user), perms: A.PERMS }); }
+  if (p === "/auth/password" && M === "POST") {
+    need(user); const b = await body();
+    if (!A.verify(String(b.current || ""), user.pass)) throw bad("La contraseña actual no es correcta");
+    if (String(b.password || "").length < 8) throw bad("La nueva contraseña debe tener al menos 8 caracteres");
+    await q("UPDATE users SET pass = ? WHERE id = ?", [A.hash(b.password), user.id]);
+    await q("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", [user.id, crypto.createHash("sha256").update(bearer(req)).digest("hex")]);
+    return send(res, 200, { ok: true });
+  }
+  if (seg[0] !== "admin") throw new E(404, "No existe");
+  need(user);
+
+  if (p === "/admin/meta") {
+    const [kitchens, cats, brands, riders] = await Promise.all([q("SELECT id, name, active FROM kitchens ORDER BY name"), q("SELECT id, name FROM categories ORDER BY sort, id"), q("SELECT id, name FROM brands ORDER BY sort, id"), q("SELECT id, name, perms, is_owner, kitchen_id FROM users WHERE active = 1")]);
+    return send(res, 200, { kitchens, cats, brands, riders: riders.filter(r => A.permsOf(r).includes("reparto")).map(r => ({ id: r.id, name: r.name, kitchen_id: r.kitchen_id })), perms: A.PERMS, pays: PAYS });
+  }
+  if (p === "/admin/stats") { if (!has(user, "informes") && !has(user, "pedidos")) throw new E(403, "Sin permiso"); return send(res, 200, await stats(user)); }
+  if (p === "/admin/orders" && M === "GET") return send(res, 200, await listOrders(user, u.searchParams));
+  if (seg[1] === "orders" && seg[3] === "status" && M === "POST") { const b = await body(); await setStatus(user, parseInt(seg[2]), String(b.status), b.reason); return send(res, 200, { ok: true }); }
+  if (seg[1] === "orders" && seg[3] === "assign" && M === "POST") {
+    need(user, "pedidos"); const b = await body(); const rid = b.rider_id ? parseInt(b.rider_id) : null;
+    if (rid) { const r = await one("SELECT * FROM users WHERE id = ? AND active = 1", [rid]); if (!r || !A.permsOf(r).includes("reparto")) throw bad("Ese usuario no es repartidor"); }
+    await q("UPDATE orders SET rider_id = ? WHERE id = ?", [rid, parseInt(seg[2])]); return send(res, 200, { ok: true });
+  }
+  if (p === "/admin/settings") {
+    need(user, "ajustes");
+    if (M === "GET") return send(res, 200, await db.settings());
+    const b = await body();
+    const val = {
+      nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), email: () => str(b.email, 120, false, "Email"),
+      ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })),
+      horario: () => str(b.horario, 120, false, "Horario"), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
+      legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad")
+    };
+    for (const k of Object.keys(val)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);
+    return send(res, 200, await db.settings());
+  }
+  if (p === "/admin/upload" && M === "POST") { if (!["carta", "ofertas", "ajustes"].some(x => has(user, x))) throw new E(403, "Sin permiso"); return send(res, 200, { url: await upload(await body()) }); }
+  if (p === "/admin/demo" && M === "POST") { need(user, "ajustes"); return send(res, 200, await loadDemo()); }
+
+  // Zonas
+  if (seg[1] === "zones") {
+    need(user, "cocinas");
+    if (M === "GET" && !seg[2]) return send(res, 200, await q("SELECT * FROM zones ORDER BY cp"));
+    if (seg[2] === "bulk" && M === "POST") {
+      const b = await body(); const lines = String(b.text || "").split(/\r?\n/).slice(0, 2000); let n = 0;
+      const kid = b.kitchen_id ? parseInt(b.kitchen_id) : null;
+      const KNOWN = JSON.parse(fs.readFileSync(path.join(__dirname, "demo_data.json"), "utf8")).zonas; // centro de los CP de Madrid conocidos
+      for (const ln of lines) {
+        const m = /^\s*(\d{4,5})\s*[,;\t ]?\s*(.*)$/.exec(ln); if (!m) continue;
+        const cp = m[1].padStart(5, "0"), kn = KNOWN[cp] || [];
+        await q("INSERT INTO zones (cp, muni, lat, lon, kitchen_id, active) VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE muni = IF(VALUES(muni) <> '', VALUES(muni), muni), lat = COALESCE(VALUES(lat), lat), lon = COALESCE(VALUES(lon), lon), kitchen_id = COALESCE(VALUES(kitchen_id), kitchen_id)",
+          [cp, (m[2].trim() || kn[0] || "").slice(0, 120), kn[1] ?? null, kn[2] ?? null, kid]); n++;
+      }
+      return send(res, 200, { n });
+    }
+    if (seg[2] === "madrid" && M === "POST") {
+      const D = JSON.parse(fs.readFileSync(path.join(__dirname, "demo_data.json"), "utf8")); const b = await body(); const kid = b.kitchen_id ? parseInt(b.kitchen_id) : null;
+      const ks = await q("SELECT * FROM kitchens WHERE active = 1 AND lat IS NOT NULL");
+      let n = 0;
+      for (const [cp, [muni, lat, lon]] of Object.entries(D.zonas)) {
+        const k = kid || (ks.length ? ks.slice().sort((a, c) => km({ lat, lon }, a) - km({ lat, lon }, c))[0].id : null);
+        await q("INSERT INTO zones (cp, muni, lat, lon, kitchen_id, active) VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE lat = VALUES(lat), lon = VALUES(lon), muni = VALUES(muni)", [cp, muni, lat, lon, k]); n++;
+      }
+      return send(res, 200, { n });
+    }
+    const cp = String(seg[2] || "").slice(0, 10);
+    if (M === "PUT") { const b = await body(); await q("UPDATE zones SET muni = ?, kitchen_id = ?, active = ?, lat = ?, lon = ? WHERE cp = ?", [str(b.muni, 120, false, "Municipio"), b.kitchen_id ? parseInt(b.kitchen_id) : null, bool(b.active ?? 1), num(b.lat, "Latitud", { nullable: true }), num(b.lon, "Longitud", { nullable: true }), cp]); return send(res, 200, { ok: true }); }
+    if (M === "DELETE") { await q("DELETE FROM zones WHERE cp = ?", [cp]); return send(res, 200, { ok: true }); }
+  }
+  // Usuarios
+  if (seg[1] === "users") {
+    need(user, "usuarios");
+    if (M === "GET") return send(res, 200, (await q("SELECT * FROM users ORDER BY is_owner DESC, active DESC, name")).map(A.publicUser));
+    if (M === "POST") return send(res, 201, { id: await saveUser(user, null, await body()) });
+    const id = parseInt(seg[2]);
+    if (M === "PUT") return send(res, 200, { id: await saveUser(user, id, await body()) });
+    if (M === "DELETE") {
+      const t = await one("SELECT * FROM users WHERE id = ?", [id]); if (!t) throw new E(404, "No existe");
+      if (t.is_owner) throw bad("No se puede borrar al propietario"); if (t.id === user.id) throw bad("No puedes borrarte a ti mismo");
+      await q("DELETE FROM sessions WHERE user_id = ?", [id]); await q("UPDATE orders SET rider_id = NULL WHERE rider_id = ? AND status NOT IN ('entregado','cancelado')", [id]); await q("DELETE FROM users WHERE id = ?", [id]);
+      return send(res, 200, { ok: true });
+    }
+  }
+  // Entidades genéricas
+  if (seg[1] === "e" && ENT[seg[2]]) {
+    const ent = ENT[seg[2]], table = seg[2]; need(user, ent.perm);
+    const id = seg[3] ? parseInt(seg[3]) : null;
+    if (M === "GET") {
+      const w = [], pr = []; (ent.filter || []).forEach(f => { const v = u.searchParams.get(f); if (v) { w.push(`${f} = ?`); pr.push(v); } });
+      return send(res, 200, await q(`SELECT * FROM ${table} ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY ${ent.order}`, pr));
+    }
+    if (M === "DELETE" && id) {
+      if (table === "kitchens") { const n = await one("SELECT COUNT(*) n FROM orders WHERE kitchen_id = ? AND status NOT IN ('entregado','cancelado')", [id]); if (n.n) throw bad("Esta cocina tiene pedidos en curso. Desactívala en lugar de borrarla."); await q("UPDATE zones SET kitchen_id = NULL WHERE kitchen_id = ?", [id]); await q("UPDATE users SET kitchen_id = NULL WHERE kitchen_id = ?", [id]); }
+      if (table === "brands") { await q("DELETE FROM dishes WHERE brand_id = ?", [id]); await q("UPDATE promos SET brand_id = NULL WHERE brand_id = ?", [id]); }
+      await q(`DELETE FROM ${table} WHERE id = ?`, [id]); return send(res, 200, { ok: true });
+    }
+    if (M === "POST" || M === "PUT") {
+      const b = await body(); const cols = [], vals = [];
+      for (const [k, t] of Object.entries(ent.f)) { if (M === "PUT" && !(k in b)) continue; cols.push(k); vals.push(coerce(t, b[k], LABELS[k] || k)); }
+      if (table === "dishes") { const bid = vals[cols.indexOf("brand_id")]; if (cols.includes("brand_id") && !(await one("SELECT id FROM brands WHERE id = ?", [bid]))) throw bad("Elige una marca"); }
+      if (table === "brands" && cols.includes("t_min") && cols.includes("t_max") && vals[cols.indexOf("t_min")] > vals[cols.indexOf("t_max")]) throw bad("El tiempo mínimo no puede ser mayor que el máximo");
+      try {
+        if (M === "POST") { const r = await q(`INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, vals); return send(res, 201, { id: r.insertId }); }
+        if (!id) throw bad("Falta el id"); if (cols.length) await q(`UPDATE ${table} SET ${cols.map(c => c + " = ?").join(", ")} WHERE id = ?`, [...vals, id]); return send(res, 200, { id });
+      } catch (e) { if (e.code === "ER_DUP_ENTRY") throw bad("Ya existe uno igual"); throw e; }
+    }
+  }
+  throw new E(404, "No existe");
+}
+
+// ---------- Arranque
+let ready = null;
+async function ensureOwner() {
+  const n = await one("SELECT COUNT(*) n FROM users");
+  if (n.n) return;
+  const u = process.env.ADMIN_USER, pw = process.env.ADMIN_PASSWORD;
+  if (!u || !pw) return;
+  await q("INSERT INTO users (username, name, pass, role, perms, is_owner, active, created_at) VALUES (?, ?, ?, 'Administrador', ?, 1, 1, UTC_TIMESTAMP())", [u.toLowerCase(), "Administrador", A.hash(pw), JSON.stringify(A.ALL)]);
+  console.log("Cuenta de administrador creada:", u);
+}
+function boot() { if (!ready) ready = db.init().then(ensureOwner).catch(e => { ready = null; throw e; }); return ready; }
+
+const server = http.createServer(async (req, res) => {
+  try { await boot(); await route(req, res); }
+  catch (e) {
+    const code = e instanceof E ? e.code : 500;
+    if (code === 500) console.error(new Date().toISOString(), req.method, req.url, e);
+    if (!res.headersSent) send(res, code, { error: code === 500 ? "Error del servidor. Inténtalo de nuevo." : e.message });
+  }
+});
+server.listen(process.env.PORT || 3000, () => console.log("ComidaCerca API en", process.env.PORT || 3000, "base", BASE));
+boot().catch(e => console.error("Arranque:", e.message));

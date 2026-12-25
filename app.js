@@ -1,11 +1,36 @@
-(() => {
+(async () => {
   "use strict";
   // ---------- Utilidades
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const eur = n => (Math.round(n * 100) / 100).toFixed(2).replace(".", ",") + " €";
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const img = n => `img/${n}.webp`;
+  const NOIMG = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="#f3ede6"/><text x="2" y="1.95" font-size="1.1" text-anchor="middle">🍽️</text></svg>');
+  // Acepta nombres de la demo ("smash-doble"), rutas guardadas ("uploads/x.webp", "img/x.webp") o enlaces https
+  const img = n => !n ? NOIMG : /^https?:|\//.test(n) ? n : `img/${n}.webp`;
+
+  // ---------- Datos: base de datos real (api/) o, si no hay servidor (GitHub Pages), datos de ejemplo
+  const API = "api";
+  let LIVE = false, SET = {};
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(API + "/public/catalog", { signal: ctl.signal, cache: "no-store" }); clearTimeout(tm);
+    if (r.ok && /json/.test(r.headers.get("content-type") || "")) {
+      const c = await r.json(); LIVE = true; SET = c.settings || {};
+      Object.assign(window, { CC_RESTAURANTES: c.restaurantes, CC_CATEGORIAS: c.categorias, CC_PROMOS: c.promos, CC_COCINAS: c.cocinas, CC_CUPONES: {},
+        CC_ZONAS: { [SET.ciudad || "Tu ciudad"]: c.zonas }, CC_ENVIO: { gratisDesde: SET.envio_gratis, servicio: SET.servicio } });
+    } else if (r.status !== 404) throw new Error("api " + r.status);
+  } catch (e) {
+    document.getElementById("app").innerHTML = `<div class="wrap empty-state" style="padding:80px 20px"><div class="e">🔌</div><h2>No podemos cargar la carta ahora mismo</h2><p class="muted">Inténtalo de nuevo en unos minutos.</p><button class="btn" onclick="location.reload()">Reintentar</button></div>`;
+    return;
+  }
+  if (!LIVE) SET = { abierto: true, ciudad: "Madrid", horario: "Todos los días de 12:00 a 00:00", aviso: "🛠️ Versión de prueba · restaurantes, carta y precios de ejemplo",
+    pagos: [{ id: "tarjeta", n: "Tarjeta (datáfono)" }, { id: "bizum", n: "Bizum" }, { id: "efectivo", n: "Efectivo" }] };
+  const PAGOS = SET.pagos && SET.pagos.length ? SET.pagos : [{ id: "efectivo", n: "Efectivo" }];
+  const PAY_I = { tarjeta: ["💳", "Al repartidor"], bizum: ["📱", "Al recibirlo"], efectivo: ["💶", "Al repartidor"] };
+  const api = async (method, path, body) => { const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "No se pudo conectar. Inténtalo de nuevo."); return j; };
+  const av = $(".aviso"); if (av) { av.textContent = SET.aviso || ""; av.hidden = !SET.aviso; }
+  if (LIVE) { const emp = $("#empLink"); if (emp) emp.hidden = false; }
   const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
   const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
@@ -37,8 +62,10 @@
     f: { cat: null, chips: new Set(), sort: "rec" }
   };
   S.cart = S.cart.filter(l => DISH[l.did]);
+  if (S.coupon && !CUPONES[S.coupon]) S.coupon = null; // en la tienda real el cupón se vuelve a comprobar
+  const ZALL = Object.assign({}, ...Object.values(ZONAS)), CIUDAD = Object.keys(ZONAS)[0] || "";
   const zonaDe = cp => { for (const c in ZONAS) if (ZONAS[c][cp]) { const [muni, lat, lon] = ZONAS[c][cp]; return { ciudad: c, muni, lat, lon }; } return null; };
-  const cocinaDe = a => a ? COCINAS.map(k => ({ ...k, d: km(a, k) })).sort((x, y) => x.d - y.d)[0] : null;
+  const cocinaDe = a => a && COCINAS.length ? COCINAS.map(k => ({ ...k, d: km(a, k) })).sort((x, y) => x.d - y.d)[0] : null;
   const etaDe = r => { const k = cocinaDe(S.addr); const extra = k ? Math.min(12, Math.round(k.d * 1.6)) : 0; return [r.tiempo[0] + extra, r.tiempo[1] + extra]; };
 
   // ---------- Carrito
@@ -48,11 +75,11 @@
     const sub = S.cart.reduce((a, l) => a + lineUnit(l) * l.qty, 0);
     const rs = [...new Set(S.cart.map(l => DISH[l.did].r.id))].map(R);
     const envioBase = rs.length ? Math.max(...rs.map(r => r.envio)) : 0;
-    const envio = sub >= ENVIO.gratisDesde ? 0 : envioBase;
+    const envio = ENVIO.gratisDesde && sub >= ENVIO.gratisDesde ? 0 : envioBase;
     const minimo = rs.length ? Math.max(...rs.map(r => r.minimo)) : 0;
     let desc = 0;
     const c = S.coupon && CUPONES[S.coupon];
-    if (c && sub >= c.min) desc = c.v ? c.v : Math.round(sub * c.pct) / 100;
+    if (c && sub >= c.min) desc = c.v ? Math.min(sub, c.v) : Math.round(sub * c.pct) / 100;
     const serv = sub ? ENVIO.servicio : 0;
     return { sub, envio, envioBase, serv, desc, tip, minimo, rs, total: Math.max(0, sub + envio + serv - desc + tip) };
   }
@@ -79,7 +106,7 @@
       <div class="qty"><button data-act="qty" data-k="${esc(l.key)}" data-v="-1" aria-label="Quitar uno">${l.qty === 1 ? "🗑" : "−"}</button><b>${l.qty}</b><button data-act="qty" data-k="${esc(l.key)}" data-v="1" aria-label="Añadir uno">+</button></div></div>
       <span class="cl-p">${eur(lineUnit(l) * l.qty)}</span></div>`; }).join("");
     const falta = ENVIO.gratisDesde - t.sub;
-    const prog = falta > 0
+    const prog = !ENVIO.gratisDesde ? "" : falta > 0
       ? `<div class="progress">Te faltan <b>${eur(falta)}</b> para el envío gratis<div class="bar"><i style="width:${Math.min(100, t.sub / ENVIO.gratisDesde * 100)}%"></i></div></div>`
       : `<div class="progress done">🎉 ¡Tienes envío gratis!<div class="bar"><i style="width:100%"></i></div></div>`;
     const mix = t.rs.length > 1 ? `<div class="mix">✨ Pides a ${t.rs.length} restaurantes y pagas <b>un solo envío</b>: todo sale de la misma cocina.</div>` : "";
@@ -122,7 +149,7 @@
   }
 
   // ---------- Vistas
-  const stars = r => `<span class="rate">${r.rating.toFixed(1).replace(".", ",")}</span> <span class="muted">(${r.opiniones > 999 ? (r.opiniones / 1000).toFixed(1).replace(".", ",") + " mil" : r.opiniones})</span>`;
+  const stars = r => !r.rating ? `<span class="rate new">Nuevo</span>` : `<span class="rate">${r.rating.toFixed(1).replace(".", ",")}</span> <span class="muted">(${r.opiniones > 999 ? (r.opiniones / 1000).toFixed(1).replace(".", ",") + " mil" : r.opiniones})</span>`;
   function restCard(r) {
     const [a, b] = etaDe(r);
     return `<a class="rc fade-in" href="#/r/${r.id}">
@@ -130,9 +157,9 @@
         ${r.promo ? `<span class="badge${r.envio === 0 ? " green" : ""}">${esc(r.promo)}</span>` : ""}
         <button class="fav${S.favs.has(r.id) ? " on" : ""}" data-act="fav" data-r="${r.id}" aria-label="Guardar en favoritos">${S.favs.has(r.id) ? "♥" : "♡"}</button>
         <span class="eta">${a}-${b} min</span></div>
-      <div class="rc-info"><span class="mono" style="background:${r.color}">${mono(r)}</span><div>
+      <div class="rc-info"><span class="mono" style="background:${esc(r.color)}">${mono(r)}</span><div>
         <h3>${esc(r.nombre)}</h3>
-        <p>${stars(r)}<span class="dot"></span>${esc(r.tipo.split(" · ")[0])}</p>
+        <p>${stars(r)}<span class="dot"></span>${esc((r.tipo || "").split(" · ")[0])}</p>
         <p>${r.envio === 0 ? '<span class="free">Envío gratis</span>' : `Envío ${eur(r.envio)}`}<span class="dot"></span>Mín. ${eur(r.minimo)}</p>
       </div></div></a>`;
   }
@@ -156,6 +183,7 @@
     return L;
   }
   function restGridHTML() {
+    if (!REST.length) return `<div class="empty-state"><div class="e">👩‍🍳</div><b>Estamos preparando la carta</b><p class="muted">Muy pronto podrás pedir aquí.</p></div>`;
     const L = filteredRests();
     if (!L.length) return `<div class="empty-state"><div class="e">🔎</div><b>No hay restaurantes con esos filtros</b><p><button class="ghost" data-act="clearf">Quitar filtros</button></p></div>`;
     return L.map(restCard).join("");
@@ -163,38 +191,40 @@
   function viewHome() {
     const muni = S.addr ? S.addr.muni : null;
     const pops = REST.flatMap(r => r.platos.filter(d => d.pop).map(d => [r, d]));
-    const munis = [...new Set(Object.values(ZONAS.Madrid).map(z => z[0]))];
+    const munis = [...new Set(Object.values(ZALL).map(z => z[0]))];
+    const nCp = Object.keys(ZALL).length;
+    const closed = SET.abierto === false ? `<div class="closed-note">🌙 Ahora mismo estamos cerrados${SET.horario ? " · " + esc(SET.horario) : ""}. Puedes ver la carta y pedir cuando abramos.</div>` : "";
     const chip = (id, t) => `<button class="chip${S.f.chips.has(id) ? " on" : ""}" data-act="chip" data-f="${id}">${t}</button>`;
     return `
     <section class="hero"><div class="hero-bg" role="img" aria-label="Mesa con hamburguesas, patatas y platos para compartir"></div><div class="hero-in">
       <h1>Comida rica, <em>cerca de ti.</em></h1>
       <p>Tus restaurantes favoritos, cocinados en la cocina más cercana a tu casa. Llega antes, llega caliente y lo sigues en el mapa.</p>
       <form class="hero-form" id="heroForm"><label>📍<input id="heroCp" inputmode="numeric" maxlength="5" placeholder="Tu código postal" value="${esc(S.addr?.cp || "")}" aria-label="Código postal"></label><button class="btn">Ver restaurantes</button></form>
-      <div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
-      <div class="hero-badges"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span><span>🍽️ ${REST.length} restaurantes, un solo envío</span></div>
+      ${closed}<div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
+      <div class="hero-badges"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span>${REST.length > 1 ? `<span>🍽️ ${REST.length} restaurantes, un solo envío</span>` : ""}</div>
     </div></section>
 
     <div class="wrap">
-      <section class="sec"><div class="sec-h"><h2>¿Qué te apetece?</h2><div class="arrows hide-m"><button data-act="rail" data-t="catsRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="catsRail" data-v="1" aria-label="Siguiente">›</button></div></div>
-        <div class="rail cats" id="catsRail">${CATS.map(c => `<button class="cat${S.f.cat === c.id ? " on" : ""}" data-act="cat" data-c="${c.id}"><span class="ci"><img src="${img(c.img)}" alt="" loading="lazy"></span><span>${c.n}</span></button>`).join("")}</div>
-      </section>
+      ${CATS.length ? `<section class="sec"><div class="sec-h"><h2>¿Qué te apetece?</h2><div class="arrows hide-m"><button data-act="rail" data-t="catsRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="catsRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+        <div class="rail cats" id="catsRail">${CATS.map(c => `<button class="cat${S.f.cat === c.id ? " on" : ""}" data-act="cat" data-c="${c.id}"><span class="ci"><img src="${img(c.img)}" alt="" loading="lazy"></span><span>${esc(c.n)}</span></button>`).join("")}</div>
+      </section>` : ""}
 
-      <section class="sec"><div class="sec-h"><h2>Ofertas de la semana</h2><div class="arrows hide-m"><button data-act="rail" data-t="promoRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="promoRail" data-v="1" aria-label="Siguiente">›</button></div></div>
-        <div class="rail promos" id="promoRail">${PROMOS.map(p => `<button class="promo" data-act="promo" data-r="${p.r || ""}"><img src="${img(p.img)}" alt="" loading="lazy"><span class="pill" style="background:${p.c}">Oferta</span><div><b>${p.t}</b><small>${p.s}</small></div></button>`).join("")}</div>
-      </section>
+      ${PROMOS.length ? `<section class="sec"><div class="sec-h"><h2>Ofertas de la semana</h2><div class="arrows hide-m"><button data-act="rail" data-t="promoRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="promoRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+        <div class="rail promos" id="promoRail">${PROMOS.map(p => `<button class="promo" data-act="promo" data-r="${p.r || ""}"><img src="${img(p.img)}" alt="" loading="lazy"><span class="pill" style="background:${esc(p.c)}">Oferta</span><div><b>${esc(p.t)}</b><small>${esc(p.s)}</small></div></button>`).join("")}</div>
+      </section>` : ""}
 
       <section class="sec" id="rests"><div class="sec-h"><h2>${muni ? `Restaurantes en ${esc(muni)}` : "Restaurantes cerca de ti"}</h2></div>
         <div class="filters">
-          ${S.f.cat ? `<button class="chip on" data-act="cat" data-c="${S.f.cat}">${CATS.find(c => c.id === S.f.cat).n} ✕</button>` : ""}
+          ${S.f.cat ? `<button class="chip on" data-act="cat" data-c="${S.f.cat}">${esc((CATS.find(c => c.id === S.f.cat) || {}).n || "")} ✕</button>` : ""}
           ${chip("rapido", "⚡ Menos de 30 min")}${chip("top", "⭐ 4,7 o más")}${chip("ofertas", "🏷️ Ofertas")}${chip("gratis", "🛵 Envío gratis")}${chip("fav", "♥ Favoritos")}
           <select class="sort" id="sort" aria-label="Ordenar"><option value="rec">Recomendados</option><option value="rapido">Más rápidos</option><option value="valor">Mejor valorados</option><option value="envio">Envío más barato</option></select>
         </div>
         <div class="grid-r" id="grid">${restGridHTML()}</div>
       </section>
 
-      <section class="sec"><div class="sec-h"><h2>Lo más pedido</h2><div class="arrows hide-m"><button data-act="rail" data-t="popRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="popRail" data-v="1" aria-label="Siguiente">›</button></div></div>
+      ${pops.length ? `<section class="sec"><div class="sec-h"><h2>Lo más pedido</h2><div class="arrows hide-m"><button data-act="rail" data-t="popRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="popRail" data-v="1" aria-label="Siguiente">›</button></div></div>
         <div class="rail dishes" id="popRail">${pops.map(([r, d]) => dishCard(r, d)).join("")}</div>
-      </section>
+      </section>` : ""}
 
       <section class="sec" id="como"><div class="sec-h"><h2>Así de fácil</h2></div>
         <div class="how">
@@ -207,24 +237,24 @@
       <section class="band"><div class="band-t">
         <h2>No somos una app más. <em>Somos la cocina de tu barrio.</em></h2>
         <p>Tenemos nuestras propias cocinas repartidas por la ciudad y nuestros propios repartidores. Una central coordina cada pedido de principio a fin para que llegue como recién hecho.</p>
-        <div class="band-stats"><div><b>3</b><span>cocinas en Madrid</span></div><div><b>+90</b><span>códigos postales</span></div><div><b>${REST.length}</b><span>marcas propias</span></div></div>
+        <div class="band-stats"><div><b>${COCINAS.length}</b><span>${COCINAS.length === 1 ? "cocina" : "cocinas"}${CIUDAD ? " en " + esc(CIUDAD) : ""}</span></div><div><b>${nCp}</b><span>códigos postales</span></div><div><b>${REST.length}</b><span>marcas propias</span></div></div>
         <a class="btn" href="#/nosotros">Conócenos</a>
       </div><div class="band-img"><img src="${img("nos-cocina")}" alt="Cocina profesional con cocineros trabajando" loading="lazy"></div></section>
 
       <section class="sec" id="zonas"><div class="sec-h"><h2>Dónde repartimos</h2></div>
         <div class="zonas">
-          <div class="zona-card"><h3>📍 Madrid y alrededores</h3><p class="muted">${Object.keys(ZONAS.Madrid).length} códigos postales en ${munis.length} municipios.</p><div class="munis">${munis.map(m => `<span>${esc(m)}</span>`).join("")}</div>
+          <div class="zona-card"><h3>📍 ${esc(CIUDAD)}${munis.length > 1 ? " y alrededores" : ""}</h3><p class="muted">${nCp ? `${nCp} códigos postales en ${munis.length} ${munis.length === 1 ? "municipio" : "municipios"}.` : "Muy pronto anunciaremos las zonas de reparto."}</p><div class="munis">${munis.map(m => `<span>${esc(m)}</span>`).join("")}</div>
             <form class="hero-form" id="zoneForm" style="margin-top:16px;box-shadow:none;border:1px solid var(--line)"><label>🔎<input id="zoneCp" inputmode="numeric" maxlength="5" placeholder="Comprueba tu código postal" aria-label="Código postal"></label><button class="btn">Comprobar</button></form>
             <div class="addr-msg" id="zoneMsg" style="margin-top:8px"></div></div>
           <div class="zona-card"><h3>🌍 Creciendo</h3><p class="muted">Queremos llevar ComidaCerca a más ciudades y países.</p>
-            <div class="cities"><div class="city on">Madrid <small>Activo</small></div><div class="city">Barcelona <small>Próximamente</small></div><div class="city">Valencia <small>Próximamente</small></div><div class="city">Sevilla <small>Próximamente</small></div><div class="city">Málaga <small>Próximamente</small></div><div class="city">Tu ciudad <small>¿Nos escribes?</small></div></div></div>
+            <div class="cities"><div class="city on">${esc(CIUDAD)} <small>Activo</small></div>${["Barcelona", "Valencia", "Sevilla", "Málaga", "Madrid"].filter(c => c !== CIUDAD).slice(0, 4).map(c => `<div class="city">${c} <small>Próximamente</small></div>`).join("")}<div class="city">Tu ciudad <small>¿Nos escribes?</small></div></div></div>
         </div>
       </section>
 
       <section class="sec faq" id="faq"><div class="sec-h"><h2>Preguntas frecuentes</h2></div>
         <details><summary>¿Cuánto tarda mi pedido?</summary><p>Normalmente entre 25 y 40 minutos. Como cocinamos en la cocina más cercana a tu casa, el trayecto es corto.</p></details>
         <details><summary>¿Puedo pedir a varios restaurantes a la vez?</summary><p>Sí. Todos nuestros restaurantes cocinan en la misma cocina de tu zona, así que lo juntamos en un solo pedido y pagas un único envío.</p></details>
-        <details><summary>¿Cómo pago?</summary><p>Con tarjeta, Bizum o en efectivo al repartidor.</p></details>
+        <details><summary>¿Cómo pago?</summary><p>Pagas al recibir tu pedido: ${PAGOS.map(p => esc(p.n).toLowerCase()).join(", ").replace(/, ([^,]*)$/, " o $1")}.</p></details>
         <details><summary>¿Puedo seguir mi pedido?</summary><p>Sí. Verás en qué paso está (en cocina, preparando, listo, en camino) y, cuando sale, a tu repartidor en el mapa.</p></details>
         <details><summary>¿Tenéis opciones vegetarianas o veganas?</summary><p>Sí, están marcadas en la carta de cada restaurante.</p></details>
         <details><summary>Tengo una alergia, ¿qué hago?</summary><p>Escríbelo en las notas del plato o del pedido y la cocina lo tendrá en cuenta. Puedes pedir la información de alérgenos de cada plato.</p></details>
@@ -244,9 +274,9 @@
     <div class="r-cover"><img src="${img(r.cover)}" alt="${esc(r.nombre)}"><button class="r-back" data-act="back">← Volver</button>
       <button class="fav${S.favs.has(r.id) ? " on" : ""}" data-act="fav" data-r="${r.id}" aria-label="Guardar en favoritos">${S.favs.has(r.id) ? "♥" : "♡"}</button></div>
     <div class="wrap r-layout"><div>
-      <div class="r-head"><div class="r-head-top"><span class="mono" style="background:${r.color}">${mono(r)}</span><div><h1>${esc(r.nombre)}</h1>
-        <div class="r-meta">${stars(r)}<span class="dot"></span>${esc(r.tipo)}<span class="dot"></span><span style="color:var(--ok);font-weight:700">Abierto</span>&nbsp;· hasta 00:00</div></div></div>
-        <div class="r-pills"><div class="r-pill"><b>${a}-${b} min</b>Entrega</div><div class="r-pill"><b>${r.envio === 0 ? "Gratis" : eur(r.envio)}</b>Envío</div><div class="r-pill"><b>${eur(r.minimo)}</b>Pedido mínimo</div><div class="r-pill"><b>${S.addr ? esc(cocinaDe(S.addr).n.replace("Cocina ", "")) : "La más cercana"}</b>Cocina</div></div>
+      <div class="r-head"><div class="r-head-top"><span class="mono" style="background:${esc(r.color)}">${mono(r)}</span><div><h1>${esc(r.nombre)}</h1>
+        <div class="r-meta">${stars(r)}<span class="dot"></span>${esc(r.tipo)}<span class="dot"></span>${SET.abierto === false ? '<span style="color:var(--r);font-weight:700">Cerrado ahora</span>' : '<span style="color:var(--ok);font-weight:700">Abierto</span>'}${SET.horario ? "&nbsp;· " + esc(SET.horario) : ""}</div></div></div>
+        <div class="r-pills"><div class="r-pill"><b>${a}-${b} min</b>Entrega</div><div class="r-pill"><b>${r.envio === 0 ? "Gratis" : eur(r.envio)}</b>Envío</div><div class="r-pill"><b>${eur(r.minimo)}</b>Pedido mínimo</div><div class="r-pill"><b>${S.addr && cocinaDe(S.addr) ? esc(cocinaDe(S.addr).n.replace("Cocina ", "")) : "La más cercana"}</b>Cocina</div></div>
         ${r.promo ? `<div class="r-promo">🏷️ ${esc(r.promo)}</div>` : ""}
       </div>
       <div class="r-search"><span>🔍</span><input id="rq" type="search" placeholder="Buscar en ${esc(r.nombre)}" aria-label="Buscar en la carta"></div>
@@ -271,8 +301,8 @@
       <div><span>Gastos de gestión</span><span>${eur(t.serv)}</span></div>${t.desc ? `<div class="disc"><span>Cupón ${esc(S.coupon)}</span><span>−${eur(t.desc)}</span></div>` : ""}
       ${t.tip ? `<div><span>Propina repartidor</span><span>${eur(t.tip)}</span></div>` : ""}<div class="tot"><span>Total</span><span>${eur(t.total)}</span></div></div>
       <div class="co-err" id="coErr"></div>
-      <button type="button" class="btn block" data-act="submitco" ${t.sub < t.minimo ? "disabled" : ""}>${t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Hacer pedido · ${eur(t.total)}`}</button>
-      <div class="secure">🔒 Versión de prueba: no se cobra nada</div>`;
+      <button type="button" class="btn block" data-act="submitco" ${t.sub < t.minimo || SET.abierto === false ? "disabled" : ""}>${SET.abierto === false ? "Ahora estamos cerrados" : t.sub < t.minimo ? `Pedido mínimo ${eur(t.minimo)}` : `Hacer pedido · ${eur(t.total)}`}</button>
+      <div class="secure">${LIVE ? "🔒 Pagas al recibir tu pedido. No guardamos datos de tarjetas." : "🔒 Versión de prueba: no se cobra nada"}</div>`;
   }
   function viewCheckout() {
     if (!S.cart.length) return `<div class="wrap empty-state"><div class="e">🛍️</div><h2>Tu pedido está vacío</h2><p>Elige algo rico y vuelve aquí para pagar.</p><a class="btn" href="#/">Ver restaurantes</a></div>`;
@@ -290,13 +320,13 @@
           <select name="hora" id="hora" hidden>${slots().map(h => `<option>${h}</option>`).join("")}</select>
         </div></div>
         <div class="box"><h2><i>2</i>Pago</h2><div class="f">
-          <div class="seg"><label><input type="radio" name="pago" value="Tarjeta" checked>💳 Tarjeta<small>Visa, Mastercard</small></label><label><input type="radio" name="pago" value="Bizum">📱 Bizum<small>Al confirmar</small></label><label><input type="radio" name="pago" value="Efectivo">💶 Efectivo<small>Al repartidor</small></label></div>
-          <div id="payCard" class="f"><input placeholder="Número de tarjeta" inputmode="numeric" maxlength="19" id="ccnum"><div class="row"><input placeholder="MM/AA" maxlength="5" inputmode="numeric" id="ccexp"><input placeholder="CVC" maxlength="4" inputmode="numeric"></div></div>
-          <div id="payCash" hidden><input name="cambio" placeholder="¿Con cuánto pagas? (para llevar el cambio)" inputmode="decimal"></div>
+          <p class="muted" style="margin:-4px 0 2px">Pagas al recibir el pedido.</p>
+          <div class="seg">${PAGOS.map((p, i) => `<label><input type="radio" name="pago" value="${esc(p.id)}" ${i ? "" : "checked"}>${(PAY_I[p.id] || ["💶"])[0]} ${esc(p.n.replace(" (datáfono)", ""))}<small>${p.id === "tarjeta" ? "Datáfono en la puerta" : (PAY_I[p.id] || ["", ""])[1]}</small></label>`).join("")}</div>
+          <div id="payCash" ${PAGOS[0].id === "efectivo" ? "" : "hidden"}><input name="cambio" placeholder="¿Con cuánto pagas? (para llevar el cambio)" inputmode="decimal"></div>
         </div></div>
         <div class="box"><h2><i>3</i>Propina para tu repartidor</h2><p class="muted" style="margin:-4px 0 10px">El 100 % es para quien te lo lleva.</p>
           <div class="seg"><label><input type="radio" name="tip" value="0" checked>Ahora no</label><label><input type="radio" name="tip" value="1">1 €</label><label><input type="radio" name="tip" value="2">2 €</label><label><input type="radio" name="tip" value="3">3 €</label></div></div>
-        <div class="box"><h2><i>4</i>Cupón</h2><div class="coupon"><input id="cupon" placeholder="Prueba BIENVENIDA o CERCA10" value="${esc(S.coupon || "")}" autocomplete="off"><button type="button" class="ghost" data-act="coupon">${S.coupon ? "Quitar" : "Aplicar"}</button></div><div class="addr-msg" id="cupMsg">${S.coupon ? `✅ ${esc(CUPONES[S.coupon].t)}` : ""}</div></div>
+        <div class="box"><h2><i>4</i>Cupón</h2><div class="coupon"><input id="cupon" placeholder="${LIVE ? "Código de descuento" : "Prueba BIENVENIDA o CERCA10"}" value="${esc(S.coupon || "")}" autocomplete="off"><button type="button" class="ghost" data-act="coupon">${S.coupon ? "Quitar" : "Aplicar"}</button></div><div class="addr-msg" id="cupMsg">${S.coupon && CUPONES[S.coupon] ? `✅ ${esc(CUPONES[S.coupon].t)}` : ""}</div></div>
       </form></div>
       <aside class="side" style="display:block" id="coSum">${summaryHTML()}</aside></div>`;
   }
@@ -304,15 +334,15 @@
     const o = S.order;
     if (!o) return `<div class="wrap empty-state"><div class="e">🛵</div><h2>Aún no tienes pedidos</h2><p>Cuando hagas uno, aquí verás cada paso y a tu repartidor en el mapa.</p><a class="btn" href="#/">Pedir ahora</a></div>`;
     return `<div class="wrap tr"><div class="tr-card">
-      <small class="muted">Pedido #${o.n} · ${esc(o.cocina.n)}</small>
+      <small class="muted">Pedido #${esc(o.n)} · <span id="trK">${esc(o.cocina ? o.cocina.n : "Cocina")}</span></small>
       <div class="tr-eta" id="trEta" style="margin-top:6px">—</div><div class="tr-state" id="trState"></div>
       <div class="tr-bar" id="trBar">${ESTADOS.map(() => "<i></i>").join("")}</div>
       <ul class="steps" id="trSteps">${ESTADOS.map(e => `<li><span class="si">${e.i}</span><div><b>${e.n}</b><small>${e.d}</small></div></li>`).join("")}</ul>
-      <div class="rider" id="trRider" hidden><span class="av">🛵</span><div><b>${esc(o.rider)}</b><small>Tu repartidor · Moto</small></div><button data-act="call" aria-label="Llamar al repartidor">📞</button></div>
+      <div class="rider" id="trRider" hidden><span class="av">🛵</span><div><b id="trRiderN">${esc(o.rider || "Tu repartidor")}</b><small>Tu repartidor · Moto</small></div><button data-act="call" aria-label="Llamar al repartidor">📞</button></div>
       <div id="trDone"></div>
       <div class="tr-sum"><b>Tu pedido</b>${o.lines.map(l => `<div><span>${l.q}× ${esc(l.n)}</span><span>${eur(l.t)}</span></div>`).join("")}<div style="font-weight:800;border-top:1px solid var(--line);margin-top:6px;padding-top:6px"><span>Total · ${esc(o.pago)}</span><span>${eur(o.total)}</span></div>
-      <div class="muted" style="margin-top:6px">📍 ${esc(o.dir)}, ${esc(o.cp)} ${esc(o.muni)}</div></div>
-      <div class="demo-note">🧪 Simulación acelerada para la demo: el pedido avanza solo en unos segundos. En la versión real, los estados los marcan la cocina y el repartidor.</div>
+      <div class="muted" style="margin-top:6px" id="trAddr">${o.dir ? `📍 ${esc(o.dir)}, ${esc(o.cp)} ${esc(o.muni)}` : ""}</div></div>
+      ${o.live ? "" : `<div class="demo-note">🧪 Simulación acelerada para la demo: el pedido avanza solo en unos segundos. En la versión real, los estados los marcan la cocina y el repartidor.</div>`}
     </div><div class="map" id="map"></div></div>`;
   }
   function viewAbout() {
@@ -333,6 +363,11 @@
         <div><span style="font-size:1.6rem">🌍</span><b>Tu ciudad</b><p>¿Quieres abrir ComidaCerca en tu ciudad o país? Hablemos.</p><button class="ghost" data-act="soon">Contactar</button></div>
       </div></section>
     </div>`;
+  }
+  function viewLegal(k) {
+    const t = k === "privacidad" ? "Política de privacidad" : "Aviso legal";
+    const txt = LIVE ? (k === "privacidad" ? SET.legal_privacidad : SET.legal_aviso) : "";
+    return `<div class="wrap cred legal"><h1>${t}</h1>${txt ? esc(txt).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("") : `<p class="muted">Este texto está pendiente de publicar.</p>`}</div>`;
   }
   function viewCredits() {
     const C = window.CC_CREDITOS || [];
@@ -367,28 +402,83 @@
   const ii0 = (g, it) => g.items.indexOf(it) === 0 && !it.p; // "Sin salsa" / "Sin bebida" no se guarda
   function dishPrice() { const d = DISH[cur.did].d; const u = d.p + dishOpts().reduce((a, o) => a + (o.p || 0), 0); $("#dPrice").textContent = eur(u * cur.qty); $("#dQty").textContent = cur.qty; }
 
-  // ---------- Seguimiento (simulado)
+  // ---------- Seguimiento
   let trTimer = null, map = null, rider = null, route = null;
+  function setupMap(kit, home) {
+    const el = $("#map"); if (!el) return;
+    if (!window.L) { el.innerHTML = '<div class="empty-state">🗺️ Mapa no disponible sin conexión</div>'; return; }
+    map = L.map(el, { zoomControl: false, attributionControl: true });
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 19, attribution: "Tiles &copy; Esri" }).addTo(map);
+    const ic = h => L.divIcon({ html: h, className: "", iconSize: [44, 44], iconAnchor: [22, 22] });
+    const k = [kit.lat, kit.lon], h = [home.lat, home.lon];
+    L.marker(k, { icon: ic('<div class="pin-i">🍳</div>') }).addTo(map).bindTooltip(kit.n);
+    L.marker(h, { icon: ic('<div class="pin-i">🏠</div>') }).addTo(map).bindTooltip("Tu casa");
+    rider = L.marker(k, { icon: ic('<div class="moto">🛵</div>'), zIndexOffset: 1000, opacity: 0 }).addTo(map);
+    route = [k, h];
+    map.fitBounds(L.latLngBounds([k, h]).pad(0.35));
+    const line = L.polyline(route, { color: "#e8452c", weight: 5, opacity: .85, dashArray: "1 10", lineCap: "round" }).addTo(map);
+    fetch(`https://router.project-osrm.org/route/v1/driving/${kit.lon},${kit.lat};${home.lon},${home.lat}?overview=full&geometries=geojson`)
+      .then(r => r.json()).then(j => { const c = j.routes?.[0]?.geometry?.coordinates; if (c?.length) { route = c.map(([x, y]) => [y, x]); line.setLatLngs(route).setStyle({ dashArray: null }); } }).catch(() => {});
+  }
   function startTrack() {
     clearInterval(trTimer);
     const o = S.order; if (!o) return;
-    const el = $("#map");
-    if (window.L && el) {
-      map = L.map(el, { zoomControl: false, attributionControl: true });
-      L.control.zoom({ position: "bottomright" }).addTo(map);
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 19, attribution: "Tiles &copy; Esri" }).addTo(map);
-      const ic = (h, c) => L.divIcon({ html: h, className: c || "", iconSize: [44, 44], iconAnchor: [22, 22] });
-      const k = [o.cocina.lat, o.cocina.lon], h = [o.lat, o.lon];
-      L.marker(k, { icon: ic('<div class="pin-i">🍳</div>') }).addTo(map).bindTooltip(o.cocina.n);
-      L.marker(h, { icon: ic('<div class="pin-i">🏠</div>') }).addTo(map).bindTooltip("Tu casa");
-      rider = L.marker(k, { icon: ic('<div class="moto">🛵</div>'), zIndexOffset: 1000 }).addTo(map);
-      route = [k, h];
-      map.fitBounds(L.latLngBounds([k, h]).pad(0.35));
-      const line = L.polyline(route, { color: "#e8452c", weight: 5, opacity: .85, dashArray: "1 10", lineCap: "round" }).addTo(map);
-      fetch(`https://router.project-osrm.org/route/v1/driving/${o.cocina.lon},${o.cocina.lat};${o.lon},${o.lat}?overview=full&geometries=geojson`)
-        .then(r => r.json()).then(j => { const c = j.routes?.[0]?.geometry?.coordinates; if (c?.length) { route = c.map(([x, y]) => [y, x]); line.setLatLngs(route).setStyle({ dashArray: null }); } }).catch(() => {});
-    } else if (el) el.innerHTML = '<div class="empty-state">🗺️ Mapa no disponible sin conexión</div>';
+    if (o.live) return startLive(o);
+    setupMap(o.cocina, o);
     tick(); trTimer = setInterval(tick, 500);
+  }
+  // Pedido real: se consulta el estado al servidor cada 8 s
+  const ST_IDX = ["nuevo", "en_cocina", "preparando", "listo", "en_camino", "entregado"];
+  const ms = s => s ? Date.parse(String(s).replace(" ", "T") + "Z") : null;
+  function paintSteps(st, fin) {
+    $$("#trBar i").forEach((b, i) => { b.className = i < st || fin ? "done" : i === st ? "now" : ""; });
+    $$("#trSteps li").forEach((li, i) => { li.className = i < st || (fin && i === 5) ? "done" : i === st ? "now" : ""; });
+  }
+  function startLive(o) {
+    let D = null, off = 0, mapOn = false, n = 0;
+    const trip = () => D && D.kitchen.lat != null && D.dest.lat != null ? Math.max(6, Math.min(30, km(D.kitchen, D.dest) * 3 + 4)) : 15;
+    const paint = () => {
+      if (!D || !$("#trSteps")) return;
+      const now = Date.now() - off;
+      if (D.status === "cancelado") {
+        $("#trEta").textContent = "Cancelado"; $("#trState").textContent = "❌ Pedido cancelado" + (D.cancel_reason ? " · " + D.cancel_reason : "");
+        paintSteps(-1, false); $("#trRider").hidden = true; if (rider) rider.setOpacity(0);
+        if (!$("#trDone").innerHTML) $("#trDone").innerHTML = `<div class="done-big"><div class="e">😔</div><b>Hemos tenido que cancelar tu pedido</b><p class="muted">${esc(D.cancel_reason || "")}${SET.telefono ? `<br>Si tienes dudas llámanos: <a href="tel:${esc(SET.telefono)}">${esc(SET.telefono)}</a>` : ""}</p><a class="btn dark" href="#/">Volver al inicio</a></div>`;
+        return;
+      }
+      const st = Math.max(0, ST_IDX.indexOf(D.status)), fin = st === 5;
+      let left;
+      if (st === 4 && D.out_at) left = Math.max(1, Math.ceil(trip() - (now - ms(D.out_at)) / 60000));
+      else left = Math.max(st >= 3 ? 5 : 10, Math.ceil((D.eta_max || 35) - (now - ms(D.created_at)) / 60000));
+      $("#trEta").innerHTML = fin ? "Entregado" : `${left} min <small>· llegada aprox. ${new Date(Date.now() + left * 60000).toTimeString().slice(0, 5)}</small>`;
+      $("#trState").textContent = ESTADOS[st].i + " " + ESTADOS[st].n + " · " + ESTADOS[st].d;
+      paintSteps(st, fin);
+      $("#trRider").hidden = !(D.rider && st >= 3); if (D.rider) $("#trRiderN").textContent = D.rider;
+      if (rider && route) {
+        rider.setOpacity(st === 4 ? 1 : 0);
+        if (st === 4 && D.out_at) { const pos = along(Math.min(0.97, Math.max(0, (now - ms(D.out_at)) / (trip() * 60000)))); if (pos) rider.setLatLng(pos); }
+      }
+      if (fin && !$("#trDone").innerHTML) $("#trDone").innerHTML = D.rating ? `<div class="done-big"><div class="e">🎉</div><b>¡Que aproveche!</b><p class="muted">Gracias por tu valoración.</p><button class="btn dark" data-act="reorder">Volver a pedir</button></div>`
+        : `<div class="done-big"><div class="e">🎉</div><b>¡Que aproveche!</b><p class="muted">¿Qué tal ha ido?</p><div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" aria-label="${n} estrellas">★</button>`).join("")}</div><button class="btn dark" data-act="reorder">Volver a pedir</button></div>`;
+    };
+    const poll = async () => {
+      try { D = await api("GET", "/public/orders/" + o.token); }
+      catch (e) { if (/no encontrado/i.test(e.message) && $("#trState")) { $("#trState").textContent = "No encontramos este pedido."; clearInterval(trTimer); } return; }
+      off = Date.now() - ms(D.now);
+      if ($("#trK")) $("#trK").textContent = D.kitchen.n;
+      if ($("#trAddr")) $("#trAddr").textContent = `📍 ${D.dir}, ${D.cp} ${D.muni || ""}`;
+      if (!mapOn) {
+        mapOn = true;
+        if (D.kitchen.lat != null && D.dest.lat != null) setupMap(D.kitchen, D.dest);
+        else if (window.L && $("#map") && (D.kitchen.lat != null || D.dest.lat != null)) { const c = D.dest.lat != null ? D.dest : D.kitchen; map = L.map($("#map"), { zoomControl: false }).setView([c.lat, c.lon], 15); L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 19, attribution: "Tiles &copy; Esri" }).addTo(map); L.marker([c.lat, c.lon], { icon: L.divIcon({ html: `<div class="pin-i">${D.dest.lat != null ? "🏠" : "🍳"}</div>`, className: "", iconSize: [44, 44], iconAnchor: [22, 22] }) }).addTo(map); }
+        else if ($("#map")) $("#map").innerHTML = '<div class="empty-state">🛵 Te avisamos de cada paso aquí</div>';
+      }
+      paint();
+      if (D.status === "entregado" || D.status === "cancelado") clearInterval(trTimer);
+    };
+    poll();
+    trTimer = setInterval(() => { if (!$("#trSteps")) return clearInterval(trTimer); if (++n % 8 === 0) poll(); else paint(); }, 1000);
   }
   function along(p) { if (!route || route.length < 2) return null; const segs = []; let tot = 0; for (let i = 1; i < route.length; i++) { const d = Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]); segs.push(d); tot += d; } let t = p * tot; for (let i = 0; i < segs.length; i++) { if (t <= segs[i]) { const f = segs[i] ? t / segs[i] : 0; return [route[i][0] + (route[i + 1][0] - route[i][0]) * f, route[i][1] + (route[i + 1][1] - route[i][1]) * f]; } t -= segs[i]; } return route[route.length - 1]; }
   function tick() {
@@ -426,6 +516,7 @@
     else if (view === "seguimiento") html = viewTrack();
     else if (view === "nosotros") html = viewAbout();
     else if (view === "creditos") html = viewCredits();
+    else if (view === "legal" || view === "privacidad") html = viewLegal(view);
     else html = viewHome();
     app.innerHTML = html;
     if (lastRoute !== h) window.scrollTo(0, 0);
@@ -437,7 +528,7 @@
     if (!view || view === "") bindHome();
     paintCartBits();
     if (pendingScroll) { const el = document.getElementById(pendingScroll); pendingScroll = null; if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth" }), 60); }
-    document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "nosotros" ? "Sobre nosotros · " : "") + "ComidaCerca";
+    document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "nosotros" ? "Sobre nosotros · " : view === "legal" ? "Aviso legal · " : view === "privacidad" ? "Privacidad · " : "") + "ComidaCerca";
   }
   let pendingScroll = null;
 
@@ -472,13 +563,12 @@
   function bindCheckout() {
     const f = $("#coForm");
     const upd = e => {
-      const pago = f.pago.value; $("#payCard").hidden = pago !== "Tarjeta"; $("#payCash").hidden = pago !== "Efectivo";
+      const pago = f.pago.value; $("#payCash").hidden = pago !== "efectivo";
       $("#hora").hidden = f.cuando.value !== "prog"; if (e && e.target.name === "tip") $("#coSum").innerHTML = summaryHTML();
     };
     f.addEventListener("change", upd);
-    $("#ccnum").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim(); });
-    $("#ccexp").addEventListener("input", e => { let v = e.target.value.replace(/\D/g, "").slice(0, 4); if (v.length > 2) v = v.slice(0, 2) + "/" + v.slice(2); e.target.value = v; });
-    f.onsubmit = e => {
+    let sending = false;
+    f.onsubmit = async e => {
       e.preventDefault();
       const err = m => { $("#coErr").textContent = m; };
       const cp = f.cp.value.trim(), tel = f.tel.value.replace(/\D/g, ""), z = zonaDe(cp);
@@ -486,18 +576,33 @@
       if (tel.length < 9) return err("Revisa el teléfono (9 números).");
       if (!f.dir.value.trim()) return err("Escribe la calle y el número.");
       if (!z) return err(`Aún no repartimos en el código postal ${cp || "indicado"}.`);
-      if (f.pago.value === "Tarjeta" && $("#ccnum").value.replace(/\D/g, "").length < 15) return err("Revisa el número de la tarjeta (en la demo vale cualquiera de 16 cifras).");
+      if (SET.abierto === false) return err("Ahora mismo estamos cerrados.");
       const tip = +f.tip.value, t = totals(tip);
       if (t.sub < t.minimo) return err(`El pedido mínimo es ${eur(t.minimo)}.`);
       save("cc_me", { nombre: f.nombre.value.trim(), tel: f.tel.value.trim(), dir: f.dir.value.trim(), piso: f.piso.value.trim() });
       setAddr(cp, f.dir.value.trim());
+      const pagoN = (PAGOS.find(p => p.id === f.pago.value) || {}).n || f.pago.value;
+      if (LIVE) {
+        if (sending) return; sending = true;
+        const btn = $("[data-act=submitco]"); if (btn) { btn.disabled = true; btn.textContent = "Enviando pedido…"; }
+        try {
+          const r = await api("POST", "/public/orders", { nombre: f.nombre.value.trim(), tel: f.tel.value.trim(), dir: f.dir.value.trim(), piso: f.piso.value.trim(), cp, notas: f.notas.value.trim(),
+            cuando: f.cuando.value === "prog" ? f.hora.value : "ya", pago: f.pago.value, cambio: f.cambio ? f.cambio.value.trim() : "", tip, cupon: S.coupon || "",
+            items: S.cart.map(l => ({ did: l.did, qty: l.qty, opts: l.opts.map(o => o.n), note: l.note })) });
+          S.order = { live: true, token: r.token, n: r.code.replace("#", ""), created: Date.now(), lines: S.cart.map(l => ({ q: l.qty, n: DISH[l.did].d.n, t: lineUnit(l) * l.qty, did: l.did, opts: l.opts, note: l.note })), total: r.total, pago: pagoN };
+          save("cc_order", S.order);
+          S.cart = []; S.coupon = null; save("cc_coupon", null); saveCart();
+          location.hash = "#/seguimiento"; toast("🎉 ¡Pedido enviado!");
+        } catch (ex) { err(ex.message); if (btn) { btn.disabled = false; btn.textContent = `Hacer pedido · ${eur(t.total)}`; } }
+        sending = false; return;
+      }
       const cocina = cocinaDe(z);
       const RIDERS = ["Carlos", "Lucía", "Andrés", "María", "Javier", "Sofía"];
       // Punto de entrega: centro del código postal con un pequeño desplazamiento
       const lat = z.lat + (Math.random() - .5) * .006, lon = z.lon + (Math.random() - .5) * .008;
       S.order = {
         n: String(Math.floor(1000 + Math.random() * 9000)), created: Date.now(), cocina, lat, lon, cp, muni: z.muni,
-        dir: f.dir.value.trim() + (f.piso.value.trim() ? ", " + f.piso.value.trim() : ""), pago: f.pago.value, total: t.total,
+        dir: f.dir.value.trim() + (f.piso.value.trim() ? ", " + f.piso.value.trim() : ""), pago: pagoN, total: t.total,
         eta: Math.max(...t.rs.map(r => etaDe(r)[1])), rider: RIDERS[Math.floor(Math.random() * RIDERS.length)],
         lines: S.cart.map(l => ({ q: l.qty, n: DISH[l.did].d.n, t: lineUnit(l) * l.qty, did: l.did, opts: l.opts, note: l.note }))
       };
@@ -556,13 +661,21 @@
       const btn = t; const done = () => { const cs = $("#coSum"); if (cs) cs.innerHTML = summaryHTML(); paintCartBits(); };
       if (S.coupon) { S.coupon = null; save("cc_coupon", null); inp.value = ""; m.className = "addr-msg"; m.textContent = "Cupón quitado."; btn.textContent = "Aplicar"; done(); return; }
       const c = inp.value.trim().toUpperCase();
+      if (LIVE && c) {
+        btn.disabled = true;
+        api("POST", "/public/coupon", { code: c, subtotal: totals().sub }).then(r => {
+          CUPONES[r.code] = { t: r.txt, min: r.min, ...(r.kind === "pct" ? { pct: r.value } : { v: r.value }) };
+          S.coupon = r.code; save("cc_coupon", r.code); inp.value = r.code; m.className = "addr-msg ok"; m.textContent = "✅ " + r.txt; btn.textContent = "Quitar"; done(); toast("🏷️ Cupón aplicado");
+        }).catch(ex => { m.className = "addr-msg no"; m.textContent = ex.message; }).finally(() => (btn.disabled = false));
+        return;
+      }
       if (!CUPONES[c]) { m.className = "addr-msg no"; m.textContent = "Ese cupón no existe."; return; }
       if (totals().sub < CUPONES[c].min) { m.className = "addr-msg no"; m.textContent = `Este cupón es para pedidos desde ${eur(CUPONES[c].min)}.`; return; }
       S.coupon = c; save("cc_coupon", c); inp.value = c; m.className = "addr-msg ok"; m.textContent = "✅ " + CUPONES[c].t; btn.textContent = "Quitar"; done(); toast("🏷️ Cupón aplicado");
     }
     else if (a === "submitco") { if (Date.now() - lastSubmit > 700) { lastSubmit = Date.now(); $("#coForm").requestSubmit(); } }
     else if (a === "call") toast("📞 En la versión real podrás llamar o escribir a tu repartidor");
-    else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); toast("¡Gracias por tu valoración!"); }
+    else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); if (S.order?.live) api("POST", `/public/orders/${S.order.token}/rate`, { stars: +t.dataset.v }).catch(() => {}); toast("¡Gracias por tu valoración!"); $$(".stars button").forEach(b => (b.disabled = true)); }
     else if (a === "reorder") { S.order.lines.forEach(l => DISH[l.did] && addLine(l.did, l.opts || [], l.note || "", l.q)); location.hash = "#/pedido"; }
     else if (a === "soon") toast("📩 Pronto abriremos el formulario. ¡Gracias por tu interés!");
   });

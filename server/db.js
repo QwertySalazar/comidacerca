@@ -60,7 +60,13 @@ const SCHEMA = [
     items MEDIUMTEXT, subtotal DECIMAL(8,2), delivery DECIMAL(8,2), service DECIMAL(8,2), discount DECIMAL(8,2), tip DECIMAL(8,2), total DECIMAL(8,2),
     coupon VARCHAR(30), eta_max INT, rating TINYINT NULL, cancel_reason VARCHAR(200), ip VARCHAR(45),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP, accepted_at DATETIME NULL, preparing_at DATETIME NULL, ready_at DATETIME NULL,
-    out_at DATETIME NULL, delivered_at DATETIME NULL, cancelled_at DATETIME NULL, INDEX(status), INDEX(created_at), INDEX(kitchen_id), INDEX(rider_id))`
+    out_at DATETIME NULL, delivered_at DATETIME NULL, cancelled_at DATETIME NULL, INDEX(status), INDEX(created_at), INDEX(kitchen_id), INDEX(rider_id))`,
+  // Repartidores: turno y última posición (la manda su móvil cada ~10 s)
+  `CREATE TABLE IF NOT EXISTS rider_state (user_id INT PRIMARY KEY, on_shift TINYINT NOT NULL DEFAULT 0, lat DOUBLE NULL, lon DOUBLE NULL,
+    acc INT NULL, speed DOUBLE NULL, pos_at DATETIME NULL, shift_at DATETIME NULL)`,
+  `ALTER TABLE orders ADD COLUMN assigned_at DATETIME NULL`,
+  `ALTER TABLE orders ADD COLUMN rider_seen_at DATETIME NULL`,
+  `ALTER TABLE orders ADD COLUMN geo_ok TINYINT NOT NULL DEFAULT 0`
 ];
 
 const DEFAULTS = {
@@ -70,7 +76,8 @@ const DEFAULTS = {
 };
 
 async function init() {
-  for (const s of SCHEMA) await q(s);
+  // Las columnas nuevas se añaden una vez; si ya existen, se sigue (vale para MariaDB y MySQL)
+  for (const s of SCHEMA) { try { await q(s); } catch (e) { if (e.code !== "ER_DUP_FIELDNAME") throw e; } }
   for (const [k, v] of Object.entries(DEFAULTS)) await q("INSERT IGNORE INTO settings (k, v) VALUES (?, ?)", [k, v]);
   await q("DELETE FROM sessions WHERE expires < UTC_TIMESTAMP()");
 }

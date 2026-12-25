@@ -4,7 +4,8 @@ const crypto = require("crypto");
 const { q, one } = require("./db");
 
 const PERMS = {
-  pedidos: "Ver y gestionar pedidos",
+  pedidos: "Central: gestionar pedidos, cocinas y repartidores",
+  cocina: "Pantalla de cocina (marcar Preparando y Listo)",
   reparto: "Repartir (ver sus pedidos asignados)",
   carta: "Carta: marcas, platos y categorías",
   cocinas: "Cocinas y zonas de reparto",

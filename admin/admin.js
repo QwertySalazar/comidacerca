@@ -18,12 +18,13 @@
   const ROLES = {
     "Administrador": ["pedidos", "reparto", "carta", "cocinas", "ofertas", "informes", "usuarios", "ajustes"],
     "Encargado": ["pedidos", "carta", "cocinas", "ofertas", "informes"],
-    "Cocina": ["pedidos"],
+    "Central": ["pedidos", "informes"],
+    "Cocina": ["cocina"],
     "Repartidor": ["reparto"]
   };
 
   let token = localStorage.getItem("cc_admin_token") || "";
-  let me = null, META = null, pollT = null, lastIds = null;
+  let me = null, META = null, pollT = null, lastIds = null, leave = null;
   const can = p => !!me && me.perms.includes(p);
 
   // ---------- API
@@ -41,7 +42,7 @@
   // ---------- Acceso
   function showLogin() { $("#shell").hidden = true; $("#login").hidden = false; setTimeout(() => $("#loginForm").username.focus(), 50); }
   async function logout(silent) {
-    clearInterval(pollT);
+    clearInterval(pollT); if (window.CC && CC.onLogout) CC.onLogout();
     if (!silent && token) { try { await api("POST", "/auth/logout"); } catch (e) {} }
     token = ""; localStorage.removeItem("cc_admin_token"); me = null; showLogin();
   }
@@ -56,6 +57,9 @@
   // ---------- Navegación
   const PAGES = [
     { id: "", i: "🏠", n: "Inicio", ok: () => true },
+    { id: "central", i: "🗺️", n: "Central y mapa", ok: () => can("pedidos") },
+    { id: "cocina", i: "👩‍🍳", n: "Pantalla de cocina", ok: () => can("cocina") || can("pedidos") },
+    { id: "reparto", i: "🛵", n: "Mi reparto", ok: () => can("reparto") && !me.is_owner },
     { id: "pedidos", i: "🧾", n: "Pedidos", ok: () => can("pedidos") || can("reparto") },
     { sep: true },
     { id: "carta", i: "🍔", n: "Carta", ok: () => can("carta") },
@@ -71,7 +75,7 @@
   ];
   function paintNav() {
     const cur = (location.hash.split("/")[1] || "");
-    $("#nav").innerHTML = PAGES.filter(p => p.sep || p.ok()).map(p => p.sep ? '<div class="sep"></div>' : `<a href="#/${p.id}" class="${cur === p.id ? "on" : ""}"><i>${p.i}</i>${p.n}${p.id === "pedidos" ? '<b id="navNew" hidden>0</b>' : ""}</a>`).join("");
+    $("#nav").innerHTML = PAGES.filter(p => p.sep || p.ok()).filter((p, i, a) => !p.sep || (i > 0 && !a[i - 1].sep && a.slice(i + 1).some(x => !x.sep))).map(p => p.sep ? '<div class="sep"></div>' : `<a href="#/${p.id}" class="${cur === p.id ? "on" : ""}"><i>${p.i}</i>${p.n}${p.id === "pedidos" ? '<b id="navNew" hidden>0</b>' : ""}</a>`).join("");
     $("#me").innerHTML = `<b>${esc(me.name)}</b><small>${esc(me.role || (me.is_owner ? "Propietario" : "Empleado"))}${me.kitchen_id && META ? " · " + esc((META.kitchens.find(k => k.id === me.kitchen_id) || {}).name || "") : ""}</small><div class="row"><a href="../" target="_blank"><button>Ver web ↗</button></a><button id="logoutBtn">Salir</button></div>`;
     $("#logoutBtn").onclick = () => logout();
   }
@@ -85,6 +89,10 @@
   const refreshMeta = async () => { META = await api("GET", "/admin/meta"); };
   async function route() {
     const [, page, arg] = location.hash.split("/");
+    if (leave) { try { leave(); } catch (e) {} leave = null; }
+    document.body.classList.remove("wide-view");
+    // Cocina y repartidor entran directos a su pantalla
+    if (!page && !can("pedidos") && !can("informes")) { if (can("cocina")) { location.hash = "#/cocina"; return; } if (can("reparto") && !me.is_owner) { location.hash = "#/reparto"; return; } }
     const P = PAGES.find(p => !p.sep && p.id === (page || "")) || PAGES[0];
     if (!P.ok()) { location.hash = "#/"; return; }
     $("#title").textContent = P.n; document.title = P.n + " · ComidaCerca";
@@ -509,5 +517,8 @@
     };
   };
 
+  // Lo que usan las pantallas de central, cocina y reparto (ops.js)
+  window.CC = { api, esc, eur, src, utc, hm, dmy, ago, toast, fail, modal, closeModal, confirmBox, promptBox, beep, printTicket, VIEWS, ST, FLOW, NEXT_TXT,
+    can, me: () => me, meta: () => META, setLeave: f => (leave = f), $, $$ };
   token ? start() : showLogin();
 })();

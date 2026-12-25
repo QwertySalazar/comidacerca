@@ -93,6 +93,27 @@ const madridDayStartUTC = (daysAgo = 0) => { const off = madridOffsetMin(); cons
 const orderCode = id => "#" + (1000 + id);
 function parseItems(o) { try { return JSON.parse(o.items || "[]"); } catch (e) { return []; } }
 
+// Dirección exacta con CartoCiudad (gratis, IGN). Si no se encuentra en ese CP, se usa el centro del CP.
+const inArea = (lat, lon) => lat > 35 && lat < 44.5 && lon > -10 && lon < 5; // España peninsular y Baleares
+async function geocode(address, cp, muni, center) {
+  const clean = address.replace(/\s+/g, " ").trim();
+  // Se busca «dirección, municipio» (con el CP delante CartoCiudad a veces no encuentra nada) y se exige el mismo CP,
+  // o que quede a menos de 1,5 km del centro del CP (los CP de la web son aproximados).
+  for (const qy of [`${clean}, ${muni || "Madrid"}`, `${clean}, ${cp}`]) {
+    try {
+      const url = "https://www.cartociudad.es/geocoder/api/geocoder/candidates?" + new URLSearchParams({ q: qy, limit: "8", no_process: "municipio,poblacion,toponimo,ngbe,refcatastral,expendeduria" });
+      const r = await fetch(url, { headers: { "User-Agent": "ComidaCerca/1.0" }, signal: AbortSignal.timeout(5000) });
+      if (!r.ok) continue;
+      const list = (await r.json() || []).filter(x => typeof x.lat === "number" && typeof x.lng === "number" && x.lat && inArea(x.lat, x.lng));
+      const near = x => String(x.postalCode || "") === cp || (center && center.lat != null && km(center, { lat: x.lat, lon: x.lng }) < 1.5);
+      const ok = list.filter(near);
+      const best = ok.find(x => x.type === "portal") || ok[0];
+      if (best) return { lat: best.lat, lon: best.lng, exact: best.type === "portal" };
+    } catch (e) {}
+  }
+  return null;
+}
+
 async function couponCheck(code, sub) {
   code = String(code || "").trim().toUpperCase(); if (!code) return null;
   const c = await one("SELECT * FROM coupons WHERE code = ? AND active = 1", [code]);
@@ -191,21 +212,26 @@ async function createOrder(b, ip) {
     kitchen = zone.lat != null ? ks.filter(k => k.lat != null).sort((a, c) => km(zone, a) - km(zone, c))[0] || ks[0] : ks[0];
   }
   const token = crypto.randomBytes(16).toString("hex");
-  const lat = zone.lat != null ? zone.lat + (Math.random() - 0.5) * 0.006 : null, lon = zone.lon != null ? zone.lon + (Math.random() - 0.5) * 0.008 : null;
+  const g = await geocode(address, cp, zone.muni, zone);
+  const lat = g ? g.lat : zone.lat, lon = g ? g.lon : zone.lon, geoOk = g ? (g.exact ? 2 : 1) : 0; // 2 = portal exacto, 1 = calle, 0 = centro del CP
   const etaMax = Math.max(...brandsIn.map(x => +x.t_max || 35));
-  const r = await q(`INSERT INTO orders (token, status, kitchen_id, customer, phone, address, floor, cp, muni, lat, lon, notes, when_txt, pay_method, change_for, items, subtotal, delivery, service, discount, tip, total, coupon, eta_max, ip, created_at)
-    VALUES (?, 'nuevo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
-    [token, kitchen.id, customer, phone, address, floor, cp, zone.muni, lat, lon, notes, when, pay, str(b.cambio, 20, false, "Cambio"), JSON.stringify(lines), sub, delivery, service, discount, tip, total, cup ? cup.code : null, etaMax, ip]);
+  const r = await q(`INSERT INTO orders (token, status, kitchen_id, customer, phone, address, floor, cp, muni, lat, lon, geo_ok, notes, when_txt, pay_method, change_for, items, subtotal, delivery, service, discount, tip, total, coupon, eta_max, ip, created_at)
+    VALUES (?, 'nuevo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+    [token, kitchen.id, customer, phone, address, floor, cp, zone.muni, lat, lon, geoOk, notes, when, pay, str(b.cambio, 20, false, "Cambio"), JSON.stringify(lines), sub, delivery, service, discount, tip, total, cup ? cup.code : null, etaMax, ip]);
   if (cup) await q("UPDATE coupons SET uses = uses + 1 WHERE code = ?", [cup.code]);
   recent.push(Date.now()); orderLimit.set(ip, recent);
   return { token, code: orderCode(r.insertId), total };
 }
 async function publicOrder(token) {
   if (!/^[a-f0-9]{32}$/.test(token)) throw new E(404, "Pedido no encontrado");
-  const o = await one("SELECT o.*, k.name AS kname, k.lat AS klat, k.lon AS klon, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id WHERE o.token = ?", [token]);
+  const o = await one(`SELECT o.*, k.name AS kname, k.lat AS klat, k.lon AS klon, u.name AS rname, rs.lat AS rlat, rs.lon AS rlon,
+    TIMESTAMPDIFF(SECOND, rs.pos_at, UTC_TIMESTAMP()) AS rage FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id
+    LEFT JOIN rider_state rs ON rs.user_id = o.rider_id WHERE o.token = ?`, [token]);
   if (!o) throw new E(404, "Pedido no encontrado");
+  // Solo mientras va de camino y con señal de hace menos de 3 min
+  const live = o.status === "en_camino" && o.rlat != null && o.rage != null && o.rage < 180 ? { lat: o.rlat, lon: o.rlon, age: o.rage } : null;
   return { code: orderCode(o.id), status: o.status, cancel_reason: o.cancel_reason, created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, delivered_at: o.delivered_at, cancelled_at: o.cancelled_at,
-    kitchen: { n: o.kname || "Cocina", lat: o.klat, lon: o.klon }, dest: { lat: o.lat, lon: o.lon }, rider: o.rname ? o.rname.split(" ")[0] : null,
+    kitchen: { n: o.kname || "Cocina", lat: o.klat, lon: o.klon }, dest: { lat: o.lat, lon: o.lon }, rider: o.rname ? o.rname.split(" ")[0] : null, rider_pos: live,
     lines: parseItems(o).map(l => ({ q: l.q, n: l.n, t: l.t, did: l.did, opts: l.opts, note: l.note })), total: +o.total, pago: PAYS[o.pay_method] || o.pay_method,
     dir: o.address + (o.floor ? ", " + o.floor : ""), cp: o.cp, muni: o.muni, eta_max: o.eta_max, rating: o.rating, now: new Date().toISOString().slice(0, 19).replace("T", " ") };
 }
@@ -215,10 +241,23 @@ function need(user, perm) { if (!user) throw new E(401, "Inicia sesión"); if (p
 const has = (u, p) => A.permsOf(u).includes(p);
 
 async function listOrders(user, qs) {
-  const isMgr = has(user, "pedidos"), isRider = has(user, "reparto");
-  if (!isMgr && !isRider) throw new E(403, "No tienes permiso para ver pedidos");
+  const isMgr = has(user, "pedidos"), isRider = has(user, "reparto"), isKitchen = has(user, "cocina");
+  if (!isMgr && !isRider && !isKitchen) throw new E(403, "No tienes permiso para ver pedidos");
   const w = [], p = [];
   const view = qs.get("view") || "activos";
+  // Pantalla de cocina: solo lo que la central ya ha mandado a cocina
+  const kview = qs.get("as") === "cocina" && (isKitchen || isMgr);
+  if (kview) {
+    if (view === "activos") w.push("o.status IN ('en_cocina','preparando','listo')");
+    else { w.push("o.status IN ('en_cocina','preparando','listo','en_camino','entregado') AND o.created_at >= ?"); p.push(madridDayStartUTC()); }
+    const kid = user.kitchen_id && !user.is_owner ? user.kitchen_id : parseInt(qs.get("kitchen")) || null;
+    if (!kid) throw bad("Elige una cocina");
+    w.push("o.kitchen_id = ?"); p.push(kid);
+    const rows = await q(`SELECT o.*, k.name AS kname, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id WHERE ${w.join(" AND ")} ORDER BY o.id LIMIT 200`, p);
+    return rows.map(o => ({ id: o.id, code: orderCode(o.id), status: o.status, kitchen_id: o.kitchen_id, kname: o.kname, rname: o.rname, items: parseItems(o), notes: o.notes, when_txt: o.when_txt,
+      created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, customer: (o.customer || "").split(" ")[0] }));
+  }
+  if (!isMgr && !isRider) throw new E(403, "No tienes permiso para ver pedidos");
   if (view === "activos") w.push("o.status NOT IN ('entregado','cancelado')");
   else if (view === "hoy") { w.push("o.created_at >= ?"); p.push(madridDayStartUTC()); }
   else if (view === "semana") { w.push("o.created_at >= ?"); p.push(madridDayStartUTC(6)); }
@@ -226,17 +265,46 @@ async function listOrders(user, qs) {
   else if (user.kitchen_id && !user.is_owner) { w.push("o.kitchen_id = ?"); p.push(user.kitchen_id); }
   const k = parseInt(qs.get("kitchen")); if (k && isMgr) { w.push("o.kitchen_id = ?"); p.push(k); }
   const s = qs.get("q"); if (s) { w.push("(o.customer LIKE ? OR o.phone LIKE ? OR o.address LIKE ? OR o.id = ?)"); const like = "%" + s.slice(0, 40) + "%"; p.push(like, like, like, (parseInt(s.replace(/\D/g, "")) || 0) - 1000); }
-  const rows = await q(`SELECT o.*, k.name AS kname, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id
+  const rows = await q(`SELECT o.*, k.name AS kname, k.address AS kaddr, k.lat AS klat, k.lon AS klon, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id
     ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY o.id DESC LIMIT 300`, p);
   return rows.map(o => ({ ...o, code: orderCode(o.id), items: parseItems(o), token: undefined, ip: undefined, pay_label: PAYS[o.pay_method] || o.pay_method }));
+}
+// Mapa en vivo y bandeja de la central
+async function live(user) {
+  const isMgr = has(user, "pedidos"); if (!isMgr && !has(user, "cocina")) throw new E(403, "Sin permiso");
+  const scoped = user.kitchen_id && !user.is_owner ? user.kitchen_id : null;
+  const [kitchens, riders, orders] = await Promise.all([
+    q("SELECT id, name, address, lat, lon, active FROM kitchens ORDER BY name"),
+    q(`SELECT u.id, u.name, u.phone, u.perms, u.is_owner, rs.on_shift, rs.lat, rs.lon, rs.acc, rs.speed, rs.shift_at,
+      TIMESTAMPDIFF(SECOND, rs.pos_at, UTC_TIMESTAMP()) AS age FROM users u LEFT JOIN rider_state rs ON rs.user_id = u.id WHERE u.active = 1`),
+    q(`SELECT o.id, o.status, o.kitchen_id, o.rider_id, o.customer, o.phone, o.address, o.floor, o.cp, o.muni, o.lat, o.lon, o.geo_ok, o.notes, o.when_txt, o.total, o.pay_method, o.items,
+      o.created_at, o.accepted_at, o.preparing_at, o.ready_at, o.out_at, o.assigned_at, o.rider_seen_at FROM orders o WHERE o.status NOT IN ('entregado','cancelado')${scoped ? " AND o.kitchen_id = " + parseInt(scoped) : ""} ORDER BY o.id`)
+  ]);
+  const open = {}; orders.forEach(o => { if (o.rider_id) (open[o.rider_id] = open[o.rider_id] || []).push(o.id); });
+  return {
+    now: new Date().toISOString().slice(0, 19).replace("T", " "),
+    kitchens,
+    riders: riders.filter(r => A.permsOf(r).includes("reparto") && !r.is_owner).map(r => ({ id: r.id, name: r.name, phone: isMgr ? r.phone : undefined, on_shift: !!r.on_shift, lat: r.lat, lon: r.lon, acc: r.acc, speed: r.speed, age: r.age, open: open[r.id] || [] })),
+    orders: (isMgr ? orders : []).map(o => {
+      const items = parseItems(o);
+      const base = { id: o.id, code: orderCode(o.id), status: o.status, kitchen_id: o.kitchen_id, rider_id: o.rider_id, lat: o.lat, lon: o.lon, geo_ok: o.geo_ok, when_txt: o.when_txt, cp: o.cp, muni: o.muni,
+        created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, assigned_at: o.assigned_at, rider_seen_at: o.rider_seen_at, n_items: items.reduce((a, l) => a + (l.q || 1), 0) };
+      return isMgr ? { ...base, customer: o.customer, phone: o.phone, address: o.address, floor: o.floor, notes: o.notes, total: +o.total, pay_label: PAYS[o.pay_method] || o.pay_method, items } : base;
+    })
+  };
 }
 async function setStatus(user, id, status, reason) {
   const o = await one("SELECT * FROM orders WHERE id = ?", [id]); if (!o) throw new E(404, "Pedido no encontrado");
   const isMgr = has(user, "pedidos");
-  if (!isMgr) { if (!has(user, "reparto") || o.rider_id !== user.id || !["en_camino", "entregado"].includes(status)) throw new E(403, "No puedes cambiar este pedido"); }
+  if (!isMgr) {
+    const kitchenOk = has(user, "cocina") && ["preparando", "listo"].includes(status) && ["en_cocina", "preparando"].includes(o.status) && (!user.kitchen_id || user.is_owner || o.kitchen_id === user.kitchen_id);
+    const riderOk = has(user, "reparto") && o.rider_id === user.id && ["en_camino", "entregado"].includes(status) && !["nuevo", "entregado", "cancelado"].includes(o.status);
+    if (!kitchenOk && !riderOk) throw new E(403, "No puedes cambiar este pedido");
+  }
   else if (user.kitchen_id && !user.is_owner && o.kitchen_id !== user.kitchen_id) throw new E(403, "Este pedido es de otra cocina");
   if (status !== "cancelado" && !STATUS.includes(status)) throw bad("Estado no válido");
   if (status === "cancelado" && !str(reason, 200, false, "Motivo")) throw bad("Escribe el motivo de la cancelación");
+  if (["entregado", "cancelado"].includes(o.status) && !isMgr) throw bad("Este pedido ya está cerrado");
   const sets = ["status = ?"], p = [status];
   if (STAMP[status]) sets.push(`${STAMP[status]} = COALESCE(${STAMP[status]}, UTC_TIMESTAMP())`);
   // Al avanzar se rellenan también los pasos intermedios
@@ -375,11 +443,36 @@ async function route(req, res) {
   }
   if (p === "/admin/stats") { if (!has(user, "informes") && !has(user, "pedidos")) throw new E(403, "Sin permiso"); return send(res, 200, await stats(user)); }
   if (p === "/admin/orders" && M === "GET") return send(res, 200, await listOrders(user, u.searchParams));
+  if (p === "/admin/live" && M === "GET") return send(res, 200, await live(user));
+  // Repartidor: turno, posición y «recibido»
+  if (p === "/admin/rider/me" && M === "GET") { need(user, "reparto"); return send(res, 200, (await one("SELECT on_shift, lat, lon, pos_at, shift_at FROM rider_state WHERE user_id = ?", [user.id])) || { on_shift: 0 }); }
+  if (p === "/admin/rider/shift" && M === "POST") {
+    need(user, "reparto"); const on = bool((await body()).on);
+    await q("INSERT INTO rider_state (user_id, on_shift, shift_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE on_shift = VALUES(on_shift), shift_at = UTC_TIMESTAMP()", [user.id, on]);
+    return send(res, 200, { on_shift: on });
+  }
+  if (p === "/admin/rider/pos" && M === "POST") {
+    need(user, "reparto"); const b = await body();
+    const lat = num(b.lat, "Latitud", { min: -90, max: 90 }), lon = num(b.lon, "Longitud", { min: -180, max: 180 });
+    const acc = b.acc == null ? null : Math.round(num(b.acc, "Precisión", { min: 0, max: 1e6 })), speed = b.speed == null ? null : num(b.speed, "Velocidad", { min: 0, max: 200 });
+    await q("INSERT INTO rider_state (user_id, on_shift, lat, lon, acc, speed, pos_at, shift_at) VALUES (?, 1, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE lat = VALUES(lat), lon = VALUES(lon), acc = VALUES(acc), speed = VALUES(speed), pos_at = UTC_TIMESTAMP()", [user.id, lat, lon, acc, speed]);
+    return send(res, 200, { ok: true });
+  }
+  if (seg[1] === "orders" && seg[3] === "seen" && M === "POST") {
+    need(user, "reparto"); await q("UPDATE orders SET rider_seen_at = COALESCE(rider_seen_at, UTC_TIMESTAMP()) WHERE id = ? AND rider_id = ?", [parseInt(seg[2]), user.id]); return send(res, 200, { ok: true });
+  }
+  if (seg[1] === "orders" && seg[3] === "kitchen" && M === "POST") {
+    need(user, "pedidos"); if (user.kitchen_id && !user.is_owner) throw new E(403, "Solo la central puede cambiar la cocina");
+    const kid = parseInt((await body()).kitchen_id); const k = await one("SELECT id FROM kitchens WHERE id = ?", [kid]); if (!k) throw bad("Elige una cocina");
+    const o = await one("SELECT status FROM orders WHERE id = ?", [parseInt(seg[2])]); if (!o) throw new E(404, "Pedido no encontrado");
+    if (["en_camino", "entregado", "cancelado"].includes(o.status)) throw bad("Este pedido ya ha salido de cocina");
+    await q("UPDATE orders SET kitchen_id = ? WHERE id = ?", [kid, parseInt(seg[2])]); return send(res, 200, { ok: true });
+  }
   if (seg[1] === "orders" && seg[3] === "status" && M === "POST") { const b = await body(); await setStatus(user, parseInt(seg[2]), String(b.status), b.reason); return send(res, 200, { ok: true }); }
   if (seg[1] === "orders" && seg[3] === "assign" && M === "POST") {
     need(user, "pedidos"); const b = await body(); const rid = b.rider_id ? parseInt(b.rider_id) : null;
     if (rid) { const r = await one("SELECT * FROM users WHERE id = ? AND active = 1", [rid]); if (!r || !A.permsOf(r).includes("reparto")) throw bad("Ese usuario no es repartidor"); }
-    await q("UPDATE orders SET rider_id = ? WHERE id = ?", [rid, parseInt(seg[2])]); return send(res, 200, { ok: true });
+    await q("UPDATE orders SET rider_id = ?, assigned_at = IF(? IS NULL, NULL, UTC_TIMESTAMP()), rider_seen_at = NULL WHERE id = ? AND (rider_id IS NULL OR rider_id <> ? OR ? IS NULL)", [rid, rid, parseInt(seg[2]), rid || 0, rid]); return send(res, 200, { ok: true });
   }
   if (p === "/admin/settings") {
     need(user, "ajustes");
@@ -437,7 +530,7 @@ async function route(req, res) {
     if (M === "DELETE") {
       const t = await one("SELECT * FROM users WHERE id = ?", [id]); if (!t) throw new E(404, "No existe");
       if (t.is_owner) throw bad("No se puede borrar al propietario"); if (t.id === user.id) throw bad("No puedes borrarte a ti mismo");
-      await q("DELETE FROM sessions WHERE user_id = ?", [id]); await q("UPDATE orders SET rider_id = NULL WHERE rider_id = ? AND status NOT IN ('entregado','cancelado')", [id]); await q("DELETE FROM users WHERE id = ?", [id]);
+      await q("DELETE FROM sessions WHERE user_id = ?", [id]); await q("DELETE FROM rider_state WHERE user_id = ?", [id]); await q("UPDATE orders SET rider_id = NULL WHERE rider_id = ? AND status NOT IN ('entregado','cancelado')", [id]); await q("DELETE FROM users WHERE id = ?", [id]);
       return send(res, 200, { ok: true });
     }
   }

@@ -449,7 +449,8 @@
       }
       const st = Math.max(0, ST_IDX.indexOf(D.status)), fin = st === 5;
       let left;
-      if (st === 4 && D.out_at) left = Math.max(1, Math.ceil(trip() - (now - ms(D.out_at)) / 60000));
+      if (st === 4 && D.rider_pos && D.dest.lat != null) left = Math.max(1, Math.ceil(km(D.rider_pos, D.dest) * 1.35 / 22 * 60 + 1)); // moto ~22 km/h por ciudad
+      else if (st === 4 && D.out_at) left = Math.max(1, Math.ceil(trip() - (now - ms(D.out_at)) / 60000));
       else left = Math.max(st >= 3 ? 5 : 10, Math.ceil((D.eta_max || 35) - (now - ms(D.created_at)) / 60000));
       $("#trEta").innerHTML = fin ? "Entregado" : `${left} min <small>· llegada aprox. ${new Date(Date.now() + left * 60000).toTimeString().slice(0, 5)}</small>`;
       $("#trState").textContent = ESTADOS[st].i + " " + ESTADOS[st].n + " · " + ESTADOS[st].d;
@@ -457,7 +458,9 @@
       $("#trRider").hidden = !(D.rider && st >= 3); if (D.rider) $("#trRiderN").textContent = D.rider;
       if (rider && route) {
         rider.setOpacity(st === 4 ? 1 : 0);
-        if (st === 4 && D.out_at) { const pos = along(Math.min(0.97, Math.max(0, (now - ms(D.out_at)) / (trip() * 60000)))); if (pos) rider.setLatLng(pos); }
+        // Posición real del repartidor si su móvil la está mandando; si no, se estima sobre la ruta
+        if (st === 4 && D.rider_pos) rider.setLatLng([D.rider_pos.lat, D.rider_pos.lon]);
+        else if (st === 4 && D.out_at) { const pos = along(Math.min(0.97, Math.max(0, (now - ms(D.out_at)) / (trip() * 60000)))); if (pos) rider.setLatLng(pos); }
       }
       if (fin && !$("#trDone").innerHTML) $("#trDone").innerHTML = D.rating ? `<div class="done-big"><div class="e">🎉</div><b>¡Que aproveche!</b><p class="muted">Gracias por tu valoración.</p><button class="btn dark" data-act="reorder">Volver a pedir</button></div>`
         : `<div class="done-big"><div class="e">🎉</div><b>¡Que aproveche!</b><p class="muted">¿Qué tal ha ido?</p><div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" aria-label="${n} estrellas">★</button>`).join("")}</div><button class="btn dark" data-act="reorder">Volver a pedir</button></div>`;

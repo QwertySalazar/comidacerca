@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Manual de ComidaCerca: web y panel</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Poppins;src:url(../fonts/Poppins-ExtraBold.ttf);font-weight:800}
+@font-face{font-family:Poppins;src:url(../fonts/Poppins-SemiBold.ttf);font-weight:600}
+:root{--r:#e8452c;--ink:#1d1a17;--mut:#736b66;--line:#ece6e1;--soft:#f7f4f1}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#fff}
+header{background:var(--ink);color:#fff;padding:18px 20px}
+header img{height:34px;display:block}
+main{max-width:820px;margin:0 auto;padding:24px 20px 60px}
+h1,h2,h3{font-family:Poppins,system-ui,sans-serif;line-height:1.25}
+h1{font-weight:800;font-size:1.8rem;margin:.2em 0}
+h2{font-weight:800;font-size:1.35rem;margin:2em 0 .5em;padding-top:.6em;border-top:2px solid var(--line)}
+h3{font-weight:600;font-size:1.1rem;margin:1.4em 0 .3em}
+.fecha{color:var(--mut);margin:0 0 1em}
+a{color:var(--r)}
+table{width:100%;border-collapse:collapse;margin:1em 0;font-size:.95rem}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:var(--soft)}
+li{margin:.3em 0}
+nav.indice{background:var(--soft);border-radius:12px;padding:12px 18px;margin:1em 0 0}
+nav.indice ol{margin:.3em 0;padding-left:1.2em}
+.imprimir{display:inline-block;margin-top:10px;background:var(--r);color:#fff;border:0;border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer}
+@media (max-width:600px){table{font-size:.88rem}th,td{padding:6px}}
+@media print{header,.imprimir{display:none}h2{break-before:auto}body{font-size:12pt}}
+</style>
+</head>
+<body>
+<header><img src="../marca/logo-blanco.svg" alt="ComidaCerca"></header>
+<main>
+<h1>Manual de ComidaCerca: web y panel</h1>
+<p class="fecha">Actualizado el 25/12/2026</p>
+<button class="imprimir" onclick="window.print()">Imprimir o guardar en PDF</button>
+
+<nav class="indice"><b>Contenido</b><ol>
+<li><a href="#que-es">Qué es ComidaCerca</a></li>
+<li><a href="#cliente">Cómo pide un cliente en la web</a></li>
+<li><a href="#entrar">Entrar al panel</a></li>
+<li><a href="#pedidos">Gestionar pedidos</a></li>
+<li><a href="#carta">Carta, categorías, ofertas y cupones</a></li>
+<li><a href="#cocinas">Cocinas y zonas de reparto</a></li>
+<li><a href="#usuarios">Usuarios, ajustes y mi cuenta</a></li>
+<li><a href="#problemas">Problemas comunes</a></li>
+</ol></nav>
+
+<h2 id="que-es">Qué es ComidaCerca</h2>
+<p>ComidaCerca tiene dos partes: la web donde los clientes piden y el panel donde el equipo gestiona los pedidos, la carta, las cocinas y los usuarios.</p>
+<table><thead><tr><th>Parte</th><th>Dirección</th><th>Quién la usa</th></tr></thead><tbody>
+<tr><td>Web de pedidos</td><td><a href="https://qwertyresto.xyz/comidacerca/">qwertyresto.xyz/comidacerca</a></td><td>Clientes</td></tr>
+<tr><td>Panel de gestión</td><td><a href="https://qwertyresto.xyz/comidacerca/admin/">qwertyresto.xyz/comidacerca/admin</a></td><td>Propietario, encargados, cocina y repartidores</td></tr>
+</tbody></table>
+<p>Las dos funcionan en el móvil y en el ordenador. El enlace al panel también está al pie de la web, en «Acceso empleados».</p>
+<p>El cliente paga al recibir el pedido: en efectivo, con tarjeta en el datáfono o por Bizum. La web no pide ni guarda datos de tarjetas.</p>
+
+<h2 id="cliente">Cómo pide un cliente en la web</h2>
+<p>Un pedido se hace en cinco pasos y queda registrado con un número (por ejemplo, #1001) que la cocina ve al momento en el panel.</p>
+<ol>
+<li><b>Elegir la dirección.</b> Escribir el código postal en la portada o tocar «Entregar en» arriba. La web avisa si no repartimos en esa zona.</li>
+<li><b>Elegir los platos.</b> Entrar en una marca, tocar un plato, elegir sus opciones (tamaño, extras…) y añadir una nota si hace falta («sin cebolla», alergias). El botón «+» añade el plato directamente.</li>
+<li><b>Revisar el carrito.</b> Se pueden mezclar platos de varias marcas y se paga un solo envío. Una barra indica cuánto falta para el envío gratis.</li>
+<li><b>Finalizar el pedido.</b> Rellenar nombre, teléfono, calle y número, piso y código postal. Después:
+<ul>
+<li><b>Cuándo:</b> lo antes posible o a una hora concreta.</li>
+<li><b>Pago:</b> efectivo (indicando con cuánto paga, para llevar el cambio), tarjeta en el datáfono o Bizum.</li>
+<li><b>Propina y cupón:</b> opcionales.</li>
+<li>Tocar <b>Hacer pedido</b>.</li>
+</ul></li>
+<li><b>Seguir el pedido.</b> La pantalla «Mi pedido» muestra el estado y el tiempo estimado. Cuando sale el repartidor aparece en el mapa. Al entregarse, el cliente puede valorar con estrellas.</li>
+</ol>
+<p>Los estados que ve el cliente son los que marca el equipo en el panel: Nuevo, En cocina, Preparando, Listo, En camino y Entregado. Si se cancela, ve el motivo.</p>
+<p>Si la tienda está cerrada, la web deja ver la carta pero no permite pedir.</p>
+
+<h2 id="entrar">Entrar al panel</h2>
+<p>Cada persona entra con su propio usuario y contraseña, que le da su responsable. El panel solo muestra las secciones que su puesto permite.</p>
+<ol>
+<li>Abrir <a href="https://qwertyresto.xyz/comidacerca/admin/">qwertyresto.xyz/comidacerca/admin</a>.</li>
+<li>Escribir usuario y contraseña y tocar «Entrar».</li>
+<li>La sesión dura 14 días en ese dispositivo. Para cerrarla, tocar «Salir» abajo en el menú.</li>
+</ol>
+<p>En el móvil, el menú se abre con el botón ☰ de arriba a la izquierda. Tras 8 intentos fallidos el acceso se bloquea 15 minutos.</p>
+<table><thead><tr><th>Puesto</th><th>Qué puede hacer</th></tr></thead><tbody>
+<tr><td>Administrador</td><td>Todo: pedidos, reparto, carta, cocinas, ofertas, informes, usuarios y ajustes</td></tr>
+<tr><td>Encargado</td><td>Pedidos, carta, cocinas, ofertas e informes</td></tr>
+<tr><td>Cocina</td><td>Pedidos (si tiene cocina asignada, solo los de su cocina)</td></tr>
+<tr><td>Repartidor</td><td>Solo los pedidos que le asignan: marcar «En camino» y «Entregado»</td></tr>
+</tbody></table>
+<p>Los permisos se pueden ajustar uno a uno para cada persona (ver «Usuarios y permisos»).</p>
+<p><b>Inicio</b> muestra los pedidos en curso, las ventas de hoy, la valoración media, las ventas de los últimos 7 días y lo más vendido. Arriba a la derecha está el interruptor para abrir o cerrar la tienda. Mientras falte algo por configurar, aparece una lista de «Primeros pasos».</p>
+
+<h2 id="pedidos">Gestionar pedidos</h2>
+<p>Los pedidos nuevos aparecen solos en «Pedidos» cada pocos segundos, con un pitido y un contador rojo en el menú. Dejad la pantalla abierta durante el turno y tocad la página una vez al empezar para que el navegador permita el sonido.</p>
+<p>Cada pedido avanza con un solo botón, que cambia de texto según el paso:</p>
+<table><thead><tr><th>Paso</th><th>Botón</th><th>Quién lo toca</th></tr></thead><tbody>
+<tr><td>Nuevo → En cocina</td><td>Aceptar (a cocina)</td><td>Encargado o cocina</td></tr>
+<tr><td>En cocina → Preparando</td><td>Empezar a preparar</td><td>Cocina</td></tr>
+<tr><td>Preparando → Listo</td><td>Marcar listo</td><td>Cocina</td></tr>
+<tr><td>Listo → En camino</td><td>Sale a repartir</td><td>Cocina o repartidor</td></tr>
+<tr><td>En camino → Entregado</td><td>Entregado</td><td>Repartidor</td></tr>
+</tbody></table>
+<p>En cada tarjeta de pedido también se puede:</p>
+<ul>
+<li><b>Asignar repartidor</b> con el desplegable «Sin repartidor». Solo él verá el pedido en su panel.</li>
+<li><b>Imprimir el ticket</b> con el botón de la impresora (permitid las ventanas emergentes).</li>
+<li><b>Cancelar</b> escribiendo el motivo, que verá el cliente.</li>
+<li><b>Llamar al cliente</b> tocando su teléfono, o abrir la dirección en Google Maps.</li>
+</ul>
+<p>Arriba hay pestañas para ver los pedidos En curso, de Hoy, de los últimos 7 días o Todos, un filtro por cocina y un buscador por nombre, teléfono o número de pedido.</p>
+<p>La tarjeta indica si el cliente lo quiere «Lo antes posible» o a una hora concreta, la forma de pago y, si paga en efectivo, con cuánto paga.</p>
+
+<h2 id="carta">Carta, categorías, ofertas y cupones</h2>
+<p>La carta se organiza en marcas, y cada marca tiene sus platos. Lo que se guarda en el panel aparece en la web al recargarla.</p>
+<h3>Marcas</h3>
+<p>Una marca es cada restaurante que ve el cliente. En «Carta», tocar «+ Nueva marca» y rellenar:</p>
+<ul>
+<li>Nombre, tipo de cocina y foto de portada.</li>
+<li>Categorías en las que aparece.</li>
+<li>Coste de envío, pedido mínimo y tiempo de entrega (mínimo y máximo en minutos).</li>
+<li>Etiqueta de oferta (por ejemplo, «2x1 los martes»), «Destacada» y «Visible en la web».</li>
+</ul>
+<p>Una marca sin platos no se muestra en la web.</p>
+<h3>Platos</h3>
+<p>Tocar una marca para ver sus platos y después «+ Nuevo plato». Cada plato lleva nombre, sección de la carta (Burgers, Bebidas…), descripción, foto, precio y etiqueta («Vegano», «+18»…).</p>
+<ul>
+<li><b>Opciones y extras:</b> «+ Añadir grupo de opciones». Un grupo puede ser «Elegir uno» (obligatorio o no) o «Elegir varios» (con un máximo). Cada opción puede sumar precio.</li>
+<li><b>Popular:</b> el plato sale en «Lo más pedido».</li>
+<li><b>Agotado:</b> apagar el interruptor de la columna «Estado» en la lista. El plato desaparece de la web hasta que se vuelva a encender.</li>
+</ul>
+<p>Las fotos pueden ser JPG, PNG o WebP de hasta 4 MB. El panel las reduce solas antes de subirlas.</p>
+<h3>Categorías</h3>
+<p>Son los círculos con foto de la portada (Pizza, Hamburguesas…). Sirven para filtrar marcas. Se crean en «Categorías» con nombre, foto y orden.</p>
+<h3>Ofertas y cupones</h3>
+<ul>
+<li><b>Ofertas:</b> banners con foto en la portada. Llevan título, texto, color de etiqueta y, si se quiere, la marca que abren al tocarlos.</li>
+<li><b>Cupones:</b> códigos de descuento que el cliente escribe al pagar. Pueden ser euros fijos o porcentaje, con pedido mínimo, usos máximos y fecha de caducidad.</li>
+</ul>
+<p>En todas las listas, tocar una fila abre su ficha para editarla o borrarla.</p>
+
+<h2 id="cocinas">Cocinas y zonas de reparto</h2>
+<p>Cada pedido va a la cocina asignada al código postal del cliente. Hoy hay 3 cocinas activas (Norte, Fuencarral y Alcorcón) y 91 códigos postales de Madrid.</p>
+<h3>Cocinas</h3>
+<p>En «Cocinas», «+ Nueva cocina» pide nombre, dirección, teléfono y ubicación. Para la ubicación basta con pegar el enlace de Google Maps de la cocina o sus coordenadas (40.4168, -3.7038): latitud y longitud se rellenan solas. Una cocina desactivada deja de recibir pedidos.</p>
+<h3>Zonas de reparto</h3>
+<ul>
+<li><b>Cambiar la cocina de un código postal:</b> elegirla en el desplegable de su fila. Se guarda al momento.</li>
+<li><b>Cambiar varios a la vez:</b> marcar sus casillas y usar «Asignar todos los marcados a…».</li>
+<li><b>Añadir códigos postales:</b> «+ Añadir códigos postales», uno por línea («28001, Madrid»), y elegir cocina.</li>
+<li><b>Cargar Madrid de golpe:</b> el mismo botón incluye «Cargar los 91 CP de Madrid»; cada uno va a la cocina más cercana.</li>
+<li><b>Dejar de repartir en uno:</b> apagar «Activo» o borrarlo con la papelera.</li>
+</ul>
+<p>Un código postal sin cocina no recibe pedidos: el panel lo avisa en amarillo arriba de la lista.</p>
+
+<h2 id="usuarios">Usuarios, ajustes y mi cuenta</h2>
+<h3>Usuarios y permisos</h3>
+<p>Cada trabajador debe tener su propia cuenta; no compartáis usuarios. En «Usuarios y permisos», tocar «+ Nuevo usuario»:</p>
+<ol>
+<li>Escribir nombre, teléfono y un usuario para entrar, sin espacios (por ejemplo, lucia.cocina).</li>
+<li>Poner una contraseña inicial de al menos 8 caracteres y dársela en persona.</li>
+<li>Elegir el puesto: Administrador, Encargado, Cocina o Repartidor. Los permisos se marcan solos y se pueden cambiar uno a uno.</li>
+<li>Elegir la cocina si solo debe ver los pedidos de una cocina; si no, dejar «Todas las cocinas».</li>
+<li>Guardar.</li>
+</ol>
+<p>Cada uno solo puede dar los permisos que él mismo tiene. Para quitar el acceso a alguien, apagar «Puede entrar al panel» o borrar su usuario. La cuenta del propietario no se puede borrar ni desactivar.</p>
+<h3>Ajustes</h3>
+<p>Solo para quien tenga el permiso de ajustes:</p>
+<ul>
+<li><b>Tienda abierta:</b> si está apagada, los clientes no pueden pedir.</li>
+<li><b>Datos de contacto:</b> nombre, ciudad, teléfono, email y horario que ve el cliente.</li>
+<li><b>Aviso superior:</b> texto de la franja de arriba de la web. Vacío = no se muestra.</li>
+<li><b>Dinero:</b> importe para el envío gratis (0 = nunca gratis) y gastos de gestión por pedido.</li>
+<li><b>Formas de pago aceptadas:</b> efectivo, datáfono y Bizum.</li>
+<li><b>Textos legales:</b> aviso legal y política de privacidad, enlazados al pie de la web.</li>
+</ul>
+<h3>Mi cuenta</h3>
+<p>Cada usuario puede cambiar aquí su contraseña. Hay que escribir la actual y dos veces la nueva. Se recomienda cambiarla la primera vez que se entra.</p>
+
+<h2 id="problemas">Problemas comunes</h2>
+<table><thead><tr><th>Problema</th><th>Solución</th></tr></thead><tbody>
+<tr><td>No puedo entrar al panel</td><td>Revisar mayúsculas del usuario y la contraseña. Tras 8 fallos hay que esperar 15 minutos. Si se olvidó la contraseña, un administrador pone una nueva desde «Usuarios y permisos».</td></tr>
+<tr><td>No veo una sección del menú</td><td>El puesto no tiene ese permiso. Pedirlo a un administrador.</td></tr>
+<tr><td>No veo los pedidos de otra cocina</td><td>El usuario tiene una cocina asignada. Es lo esperado.</td></tr>
+<tr><td>No suena el aviso de pedido nuevo</td><td>Tocar una vez la pantalla del panel al empezar el turno y subir el volumen.</td></tr>
+<tr><td>El cliente dice que no puede pedir</td><td>Comprobar que la tienda está abierta (Inicio o Ajustes) y que su código postal está activo y con cocina.</td></tr>
+<tr><td>Un plato no sale en la web</td><td>Revisar que el plato y su marca estén visibles. Una marca sin platos visibles no aparece.</td></tr>
+<tr><td>No se imprime el ticket</td><td>Permitir las ventanas emergentes del navegador para esta web.</td></tr>
+<tr><td>Un cambio no se ve en la web</td><td>Recargar la página de la web.</td></tr>
+</tbody></table>
+<p>Para cualquier otra incidencia, avisar al administrador de la tienda.</p>
+</main>
+</body>
+</html>

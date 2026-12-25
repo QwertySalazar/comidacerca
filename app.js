@@ -214,21 +214,52 @@
     if (!L.length) return `<div class="empty-state"><div class="e">🔎</div><b>No hay restaurantes con esos filtros</b><p><button class="ghost" data-act="clearf">Quitar filtros</button></p></div>`;
     return L.map(restCard).join("");
   }
+  // ---------- Portada animada: fotos que se van fundiendo con zoom lento, textos que entran y tarjeta de seguimiento
+  let heroIdx = 0, heroTimer = null, heroSeen = false;
+  const heroSlides = () => [{ img: "hero" }, ...REST.filter(r => r.cover).slice(0, 4).map(r => ({ img: r.cover, n: r.nombre, id: r.id }))];
+  function heroHTML() {
+    const muni = S.addr ? S.addr.muni : null, sl = heroSlides(); if (heroIdx >= sl.length) heroIdx = 0;
+    const intro = !heroSeen; heroSeen = true;
+    const closed = SET.abierto === false ? `<div class="closed-note">🌙 Ahora mismo estamos cerrados${SET.horario ? " · " + esc(SET.horario) : ""}. Puedes ver la carta y pedir cuando abramos.</div>` : "";
+    const cur = sl[heroIdx];
+    return `<section class="hero${intro ? " intro" : ""}">
+      <div class="hero-bg" role="img" aria-label="Platos de nuestros restaurantes">${sl.map((x, i) => `<div class="hs kb${i % 4}${i === heroIdx ? " on" : ""}" style="background-image:url('${esc(img(x.img))}')"></div>`).join("")}</div>
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="hero-in">
+        <h1><span class="hl">Comida rica,</span> <em class="hl">cerca de ti.</em></h1>
+        <p class="hl">Tus restaurantes favoritos, cocinados en la cocina más cercana a tu casa. Llega antes, llega caliente y lo sigues en el mapa.</p>
+        <form class="hero-form hl" id="heroForm"><label>📍<input id="heroCp" inputmode="numeric" maxlength="5" placeholder="Tu código postal" value="${esc(S.addr?.cp || "")}" aria-label="Código postal"></label><button class="btn">Ver restaurantes</button></form>
+        ${closed}<div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
+        <div class="hero-badges hl"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span>${REST.length > 1 ? `<span>🍽️ ${REST.length} restaurantes, un solo envío</span>` : ""}</div>
+      </div>
+      <div class="hero-live hl" aria-hidden="true"><div class="hl-top"><span class="hl-dot"></span>Seguimiento en vivo</div>
+        <div class="hl-steps"><span>🍳 Cocina</span><span>En camino</span><span>Tu casa 🏠</span></div>
+        <div class="hl-bar"><i></i><b>🛵</b></div><small>Ves tu pedido en el mapa desde la cocina hasta tu puerta</small></div>
+      ${sl.length > 1 ? `<div class="hero-now"><a id="heroNow" class="${cur.id ? "" : "off"}" href="${cur.id ? "#/r/" + esc(cur.id) : "#/"}"><small>Ahora en ComidaCerca</small><b>${esc(cur.n || "")}</b> →</a>
+        <div class="hero-dots">${sl.map((x, i) => `<button data-act="heroGo" data-v="${i}" class="${i === heroIdx ? "on" : ""}" aria-label="Foto ${i + 1}"></button>`).join("")}</div></div>` : ""}
+    </section>`;
+  }
+  function heroGo(i) {
+    const sl = heroSlides(), hs = $$(".hero .hs"); if (!hs.length) return;
+    const prev = heroIdx; heroIdx = (i + sl.length) % sl.length; if (prev === heroIdx) return;
+    hs.forEach((el, k) => { el.classList.toggle("prev", k === prev); el.classList.toggle("on", k === heroIdx); });
+    $$(".hero-dots button").forEach((b, k) => b.classList.toggle("on", k === heroIdx));
+    const a = $("#heroNow"), x = sl[heroIdx];
+    if (a) { a.classList.add("swap"); setTimeout(() => { a.querySelector("b").textContent = x.n || ""; a.href = x.id ? "#/r/" + x.id : "#/"; a.classList.toggle("off", !x.id); a.classList.remove("swap"); }, 350); }
+  }
+  function startHero() {
+    clearInterval(heroTimer);
+    if (heroSlides().length < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    heroTimer = setInterval(() => { if (!$(".hero .hs")) return clearInterval(heroTimer); if (!document.hidden) heroGo(heroIdx + 1); }, 6500);
+  }
   function viewHome() {
     const muni = S.addr ? S.addr.muni : null;
     const pops = REST.flatMap(r => r.platos.filter(d => d.pop).map(d => [r, d]));
     const munis = [...new Set(Object.values(ZALL).map(z => z[0]))];
     const nCp = Object.keys(ZALL).length;
-    const closed = SET.abierto === false ? `<div class="closed-note">🌙 Ahora mismo estamos cerrados${SET.horario ? " · " + esc(SET.horario) : ""}. Puedes ver la carta y pedir cuando abramos.</div>` : "";
     const chip = (id, t) => `<button class="chip${S.f.chips.has(id) ? " on" : ""}" data-act="chip" data-f="${id}">${t}</button>`;
     return `
-    <section class="hero"><div class="hero-bg" role="img" aria-label="Mesa con hamburguesas, patatas y platos para compartir"></div><div class="hero-in">
-      <h1>Comida rica, <em>cerca de ti.</em></h1>
-      <p>Tus restaurantes favoritos, cocinados en la cocina más cercana a tu casa. Llega antes, llega caliente y lo sigues en el mapa.</p>
-      <form class="hero-form" id="heroForm"><label>📍<input id="heroCp" inputmode="numeric" maxlength="5" placeholder="Tu código postal" value="${esc(S.addr?.cp || "")}" aria-label="Código postal"></label><button class="btn">Ver restaurantes</button></form>
-      ${closed}<div class="hero-msg ${muni ? "ok" : ""}" id="heroMsg">${muni ? `✅ Entregamos en ${esc(muni)} · ${esc(S.addr.cp)}` : ""}</div>
-      <div class="hero-badges"><span>⚡ 25-35 min</span><span>🛵 Seguimiento en vivo</span>${REST.length > 1 ? `<span>🍽️ ${REST.length} restaurantes, un solo envío</span>` : ""}</div>
-    </div></section>
+    ${heroHTML()}
 
     <div class="wrap">
       ${CATS.length ? `<section class="sec"><div class="sec-h"><h2>¿Qué te apetece?</h2><div class="arrows hide-m"><button data-act="rail" data-t="catsRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="catsRail" data-v="1" aria-label="Siguiente">›</button></div></div>
@@ -545,7 +576,7 @@
   function route_() {
     const h = location.hash || "#/";
     const [, view, arg] = h.split("/");
-    clearInterval(trTimer); if (map) { map.remove(); map = null; } $("#sres").hidden = true; $("#searchBox").classList.remove("open");
+    clearInterval(trTimer); clearInterval(heroTimer); if (map) { map.remove(); map = null; } $("#sres").hidden = true; $("#searchBox").classList.remove("open");
     const app = $("#app");
     let html;
     if (view === "r") html = viewRest(arg);
@@ -562,7 +593,7 @@
     if (view === "r") bindRest();
     if (view === "pedido") bindCheckout();
     if (view === "seguimiento") startTrack();
-    if (!view || view === "") bindHome();
+    if (!view || view === "") { bindHome(); startHero(); }
     paintCartBits();
     if (pendingScroll) { const el = document.getElementById(pendingScroll); pendingScroll = null; if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth" }), 60); }
     document.title = (view === "r" && R(arg) ? R(arg).nombre + " · " : view === "pedido" ? "Finalizar pedido · " : view === "seguimiento" ? "Tu pedido · " : view === "nosotros" ? "Sobre nosotros · " : view === "legal" ? "Aviso legal · " : view === "privacidad" ? "Privacidad · " : "") + "ComidaCerca";
@@ -678,6 +709,7 @@
     else if (a === "quick") { const { d } = DISH[t.dataset.d]; if ((d.op || []).some(g => g.req)) openDish(d.id); else addLine(d.id); }
     else if (a === "fav") { const id = t.dataset.r; S.favs.has(id) ? S.favs.delete(id) : S.favs.add(id); save("cc_favs", [...S.favs]); t.classList.toggle("on"); t.textContent = S.favs.has(id) ? "♥" : "♡"; toast(S.favs.has(id) ? "♥ Guardado en favoritos" : "Quitado de favoritos"); }
     else if (a === "cat") { S.f.cat = S.f.cat === t.dataset.c ? null : t.dataset.c; route_(); $("#rests").scrollIntoView({ behavior: "smooth" }); }
+    else if (a === "heroGo") { heroGo(+t.dataset.v); startHero(); }
     else if (a === "chip") { const f = t.dataset.f; S.f.chips.has(f) ? S.f.chips.delete(f) : S.f.chips.add(f); t.classList.toggle("on"); $("#grid").innerHTML = restGridHTML(); }
     else if (a === "clearf") { S.f.cat = null; S.f.chips.clear(); route_(); $("#rests").scrollIntoView(); }
     else if (a === "promo") { if (t.dataset.r) location.hash = "#/r/" + t.dataset.r; else toast(`🛵 Envío gratis en pedidos desde ${eur(ENVIO.gratisDesde)}`); }

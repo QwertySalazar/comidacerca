@@ -7,7 +7,7 @@
 <title>Documentos · ComidaCerca</title>
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <style>
-@font-face{font-family:Poppins;src:url(../fonts/Poppins-ExtraBold.ttf);font-weight:800}
+@font-face{font-family:Poppins;src:url(../fonts/Poppins-ExtraBold.ttf);font-weight:800;font-display:swap}
 :root{--r:#e8452c;--r2:#c7351f;--ink:#1d1a17;--mut:#736b66;--line:#ece6e1;--soft:#f7f4f1;--bg:#faf8f6}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
@@ -21,7 +21,7 @@ h1{font-size:1.7rem}
 .doc{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:14px}
 .doc-h{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .ico{width:52px;height:52px;border-radius:14px;background:#fff1ec;display:grid;place-items:center;font-size:1.6rem;flex:none}
-.doc-h div{flex:1;min-width:200px}
+.doc-h .txt{flex:1;min-width:200px}
 .doc h2{font-size:1.15rem}
 .doc p{margin:.2em 0 0;color:var(--mut);font-size:.92rem}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
@@ -42,7 +42,7 @@ iframe{width:100%;height:78vh;border:1px solid var(--line);border-radius:12px;ba
   <section class="doc">
     <div class="doc-h">
       <div class="ico">📘</div>
-      <div><h2>Así funciona el sistema, paso a paso</h2>
+      <div class="txt"><h2>Así funciona el sistema, paso a paso</h2>
         <p>Un pedido completo con capturas: cliente, central, cocina y repartidor. 22 páginas · PDF · 3,9 MB · datos de ejemplo.</p></div>
       <div class="btns">
         <a class="btn ghost" href="ComidaCerca_sistema_paso_a_paso.pdf" target="_blank" rel="noopener">👁️ Ver</a>

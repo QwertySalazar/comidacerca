@@ -1,0 +1,17 @@
+{
+  "name": "ComidaCerca",
+  "short_name": "ComidaCerca",
+  "description": "Comida a domicilio cerca de ti",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff3e8",
+  "theme_color": "#e8452c",
+  "icons": [
+    { "src": "marca/android-chrome-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "marca/android-chrome-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "marca/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "marca/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

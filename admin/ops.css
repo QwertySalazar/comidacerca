@@ -10,6 +10,7 @@ body.wide-view .view{max-width:none}
 .clist{overflow:auto;display:grid;gap:10px;align-content:start;padding-bottom:20px}
 .ops-map{position:relative;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#eee}
 #cMap,#kMap{position:absolute;inset:0}
+.fitb{position:absolute;top:10px;right:10px;z-index:500;box-shadow:var(--sh)}
 .legend{position:absolute;left:10px;bottom:10px;z-index:500;background:rgba(255,255,255,.94);border-radius:12px;padding:6px 10px;display:flex;gap:10px;flex-wrap:wrap;font-size:.75rem;font-weight:700;box-shadow:var(--sh)}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--c);margin-right:4px;vertical-align:-1px}
 .cc,.rc{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:grid;gap:7px;cursor:pointer}

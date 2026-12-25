@@ -564,7 +564,7 @@
     };
   }
   function bindCheckout() {
-    const f = $("#coForm");
+    const f = $("#coForm"); if (!f) return; // carrito vacío: no hay formulario
     const upd = e => {
       const pago = f.pago.value; $("#payCash").hidden = pago !== "efectivo";
       $("#hora").hidden = f.cuando.value !== "prog"; if (e && e.target.name === "tip") $("#coSum").innerHTML = summaryHTML();

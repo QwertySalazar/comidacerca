@@ -57,16 +57,18 @@
         if (pts.length > 1) L.polyline(pts, { color: "#0369a1", weight: 3, opacity: .7, dashArray: "6 8" }).addTo(lines);
       });
       Object.keys(R).forEach(id => { if (!rIds.has(+id)) { map.removeLayer(R[id]); delete R[id]; } });
-      if (!fitted) {
-        const all = [...Object.values(K), ...Object.values(O), ...Object.values(R)].map(m => m.getLatLng());
-        if (all.length) { map.fitBounds(L.latLngBounds(all).pad(0.2), { maxZoom: 14 }); fitted = true; }
-      }
+      if (!fitted) fitted = fitAll();
+    }
+    function fitAll() {
+      const all = [...Object.values(K), ...Object.values(O), ...Object.values(R)].map(m => m.getLatLng());
+      if (all.length) map.fitBounds(L.latLngBounds(all).pad(0.2), { maxZoom: 14 });
+      return all.length > 0;
     }
     function focus(kind, id) {
       const m = (kind === "o" ? O : kind === "r" ? R : K)[id]; if (!m) return false;
       map.setView(m.getLatLng(), Math.max(map.getZoom(), 15)); m.openTooltip(); return true;
     }
-    return { map, update, focus, resize: () => map.invalidateSize() };
+    return { map, update, focus, fitAll, resize: () => map.invalidateSize() };
   }
 
   // ---------- Sugerencias (el sistema sugiere, la central decide)
@@ -93,7 +95,7 @@
     $("#barR").innerHTML = '<span class="muted small" id="cUpd">Conectando…</span>';
     $("#view").innerHTML = `<div class="ops">
       <div class="ops-l"><div class="tabs" id="cTabs"></div><div id="cList" class="clist"></div></div>
-      <div class="ops-map"><div id="cMap"></div><div class="legend"><span style="--c:${COLOR.nuevo}">Nuevo</span><span style="--c:${COLOR.en_cocina}">En cocina</span><span style="--c:${COLOR.preparando}">Preparando</span><span style="--c:${COLOR.listo}">Listo</span><span style="--c:${COLOR.en_camino}">En camino</span></div></div></div>`;
+      <div class="ops-map"><div id="cMap"></div><button class="btn ghost sm fitb" id="cFit" title="Ver todo el mapa">⤢ Ver todo</button><div class="legend"><span style="--c:${COLOR.nuevo}">Nuevo</span><span style="--c:${COLOR.en_cocina}">En cocina</span><span style="--c:${COLOR.preparando}">Preparando</span><span style="--c:${COLOR.listo}">Listo</span><span style="--c:${COLOR.en_camino}">En camino</span></div></div></div>`;
     await leaflet();
     let D = null, M = null, lastNew = null, busy = false, timer = null;
     M = liveMap($("#cMap"), { onOrder: id => { cSel = id; const o = D.orders.find(x => x.id === id); cTab = o && o.status === "nuevo" ? "bandeja" : "curso"; paint(true); } });
@@ -150,10 +152,11 @@
         M.update(D);
         const typing = document.activeElement && document.activeElement.matches("select,input") && $("#cList").contains(document.activeElement);
         if (!typing && $("#modal").hidden) paint();
-        $("#cUpd").textContent = "🟢 En vivo · " + new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        $("#cUpd").textContent = "🟢 En vivo · " + new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Madrid" });
       } catch (e) { if ($("#cUpd")) $("#cUpd").textContent = "🔴 Sin conexión, reintentando…"; }
       busy = false;
     };
+    $("#cFit").onclick = () => M.fitAll();
     $("#cTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; cTab = b.dataset.t; paint(); };
     $("#cList").onclick = async e => {
       const b = e.target.closest("button"); const cardEl = e.target.closest("[data-oid]");

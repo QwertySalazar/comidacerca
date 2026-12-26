@@ -443,7 +443,31 @@
       empty: ["🏷️", "Sin cupones", "Crea códigos de descuento para tus clientes."] });
     $("#barR").innerHTML = '<button class="btn ghost" id="nP">+ Oferta</button><button class="btn" id="nC">+ Cupón</button>';
     $("#nP").onclick = () => p.open(null); $("#nC").onclick = () => cu.open(null);
-    $("#view").innerHTML = `<h2 style="margin-bottom:10px">Ofertas de la portada</h2>${pHtml}<h2 style="margin:28px 0 10px">Cupones de descuento</h2><div id="cuBox">${cu.html}</div>`;
+    const pr = await api("GET", "/admin/premios"), ps = pr._stats || {}, cnt = o => (ps.cupones || []).find(x => x.origin === o) || { n: 0, usados: 0 };
+    const premHtml = `<h2 style="margin-bottom:10px">Premios para clientes</h2><form id="premF" class="grid" novalidate>
+      <div class="card"><h2>⭐ Tarjeta de sellos</h2><div class="mb" style="padding:0">
+        <label class="sw"><input type="checkbox" name="fid_on" ${pr.fid_on === "1" ? "checked" : ""}>Activa</label>
+        <p class="help" style="margin:-6px 0 4px">Cada pedido entregado que el cliente valora con 5 estrellas es un sello. Al completar la tarjeta recibe un cupón personal de un solo uso.</p>
+        <div class="frow"><label>Pedidos con 5 ⭐<input name="fid_n" type="number" min="1" max="100" value="${esc(pr.fid_n)}"></label><label>Valor del premio (€)<input name="fid_valor" type="number" step="0.01" min="0" value="${esc(pr.fid_valor)}"></label></div>
+        <label>Nombre del premio<input name="fid_txt" maxlength="60" value="${esc(pr.fid_txt)}"></label>
+        <p class="help">Entregados: ${cnt("fidelidad").n} · usados: ${+cnt("fidelidad").usados || 0}</p>
+      </div></div>
+      <div class="card"><h2>🍟 Invita a un amigo</h2><div class="mb" style="padding:0">
+        <label class="sw"><input type="checkbox" name="ref_on" ${pr.ref_on === "1" ? "checked" : ""}>Activo</label>
+        <p class="help" style="margin:-6px 0 4px">Cada cliente tiene su enlace. El amigo recibe un regalo para su primer pedido; quien invita gana su premio cuando el amigo recibe ese pedido (no vale con su mismo teléfono).</p>
+        <div class="frow"><label>Regalo para el amigo (€)<input name="ref_amigo" type="number" step="0.01" min="0" value="${esc(pr.ref_amigo)}"></label><label>Pedido mínimo del amigo (€)<input name="ref_amigo_min" type="number" step="0.01" min="0" value="${esc(pr.ref_amigo_min)}"></label></div>
+        <div class="frow"><label>Premio para quien invita (€)<input name="ref_valor" type="number" step="0.01" min="0" value="${esc(pr.ref_valor)}"></label><label>Máx. premios por cliente al mes<input name="ref_max_mes" type="number" min="1" value="${esc(pr.ref_max_mes)}"></label></div>
+        <label>Nombre del premio<input name="ref_txt" maxlength="60" value="${esc(pr.ref_txt)}"></label>
+        <p class="help">Clientes: ${ps.clientes || 0} · invitados: ${ps.invitados || 0} · amigos que ya pidieron: ${ps.amigos_pidieron || 0} · regalos de bienvenida usados: ${+cnt("bienvenida").usados || 0} de ${cnt("bienvenida").n} · premios entregados: ${cnt("amigo").n}</p>
+      </div></div>
+      <div class="card"><div class="mb" style="padding:0"><div class="frow"><label>Los premios valen (días)<input name="premio_dias" type="number" min="1" max="730" value="${esc(pr.premio_dias)}"></label></div></div></div>
+      <div><button class="btn">Guardar premios</button> <span class="err" id="prErr"></span></div></form>`;
+    $("#view").innerHTML = `${premHtml}<h2 style="margin:28px 0 10px">Ofertas de la portada</h2>${pHtml}<h2 style="margin:28px 0 10px">Cupones de descuento</h2><div id="cuBox">${cu.html}</div>`;
+    $("#premF").onsubmit = async e => {
+      e.preventDefault(); const f = e.target, v = {};
+      ["fid_n", "fid_valor", "fid_txt", "ref_amigo", "ref_amigo_min", "ref_valor", "ref_max_mes", "ref_txt", "premio_dias"].forEach(k => (v[k] = f[k].value)); v.fid_on = f.fid_on.checked; v.ref_on = f.ref_on.checked;
+      try { await api("PUT", "/admin/premios", v); $("#prErr").textContent = ""; toast("✅ Premios guardados"); } catch (er) { $("#prErr").textContent = er.message; }
+    };
     pBind();
     // los dos listados comparten clase: se vuelve a enlazar cada uno con su lista
     $$("#cuBox tr.click").forEach(tr => (tr.onclick = () => cu.open(cu.list.find(x => x.id === +tr.dataset.id))));

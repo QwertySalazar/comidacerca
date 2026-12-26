@@ -146,12 +146,13 @@ async function verifyCode(b, ip) {
   if (!cu && name.length < 2) throw bad("Escribe tu nombre"); // el código sigue valiendo
   const used = await q("UPDATE verify_codes SET used = 1 WHERE id = ? AND used = 0", [c.id]);
   if (!used.affectedRows) throw bad("El código ya se ha usado. Pide uno nuevo.");
+  const isNew = !cu;
   if (!cu) {
     try { await q(`INSERT INTO customers (${col}, name, created_at) VALUES (?, ?, UTC_TIMESTAMP())`, [dest, name]); } catch (e) { if (e.code !== "ER_DUP_ENTRY") throw e; }
     cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
   }
   await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
-  return { token: await newSession(cu.id, 1), cliente: pub(cu) };
+  return { token: await newSession(cu.id, 1), cliente: pub(cu), nuevo: !!isNew, id: cu.id };
 }
 async function newSession(cid, verified) {
   const token = crypto.randomBytes(32).toString("hex");
@@ -179,7 +180,7 @@ async function quick(b, ip) {
   }
   await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
   l.push(Date.now()); quickIp.set(ip, l);
-  return { token: await newSession(cu.id, 0), cliente: pub(cu), nuevo };
+  return { token: await newSession(cu.id, 0), cliente: pub(cu), nuevo, id: cu.id };
 }
 
 const pub = c => ({ nombre: c.name, email: c.email || "", tel: c.phone ? c.phone.replace(/^\+34/, "") : "" });

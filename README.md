@@ -35,6 +35,12 @@ La web pide `api/public/catalog`. Si responde, usa la base de datos; si da 404 (
 - SMS (Twilio): `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`; `SMS_DAILY_MAX` (por defecto 150)
 - Pruebas locales: `DEV_CODES=1` escribe el código en la consola en vez de enviarlo (nunca en el servidor real). `DB_PORT` para otro puerto de BD
 
+## Premios: sellos e «invita a un amigo»
+- Código en `server/premios.js`. Se configura en el panel → Ofertas y cupones → Premios para clientes
+- **Tarjeta de sellos**: cada pedido entregado valorado con 5 ⭐ (con cuenta) es un sello; con 10 → cupón personal «Hamburguesa gratis» (12,25 €)
+- **Invita a un amigo**: cada cliente tiene su enlace `?ref=CODIGO`. El amigo nuevo recibe 3 € para su primer pedido (desde 15 €); cuando se lo entregan, quien invitó recibe «Ración de patatas gratis» (3,95 €). No vale si el teléfono del pedido es el de quien invita; máximo 20 premios por cliente al mes
+- Los premios son cupones de un solo uso con `customer_id` (solo los puede usar su dueño), caducan a los 60 días y no salen en la lista de cupones del panel
+
 ## Central, cocina y repartidores (panel)
 - **🗺️ Central y mapa** (permiso pedidos): bandeja de pedidos nuevos, mapa en vivo con cocinas, pedidos y repartidores. Sugiere la cocina más cercana y el repartidor (en turno, más cerca de la cocina y con menos pedidos); la central decide. Cambiar cocina, asignar / quitar repartidor, avanzar estado, cancelar, imprimir
 - **👩‍🍳 Pantalla de cocina** (permiso cocina, con su cocina asignada): solo ve lo que la central le manda; marca Preparando y Listo. Aviso sonoro, pantalla siempre encendida y mapa de repartidores

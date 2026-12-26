@@ -293,6 +293,7 @@
     ${heroHTML()}
 
     <div class="wrap">
+      ${refBandHTML()}
       ${CATS.length ? `<section class="sec"><div class="sec-h"><h2>¿Qué te apetece?</h2><div class="arrows hide-m"><button data-act="rail" data-t="catsRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="catsRail" data-v="1" aria-label="Siguiente">›</button></div></div>
         <div class="rail cats" id="catsRail">${CATS.map(c => `<button class="cat${S.f.cat === c.id ? " on" : ""}" data-act="cat" data-c="${c.id}"><span class="ci"><img src="${img(c.img)}" alt="" loading="lazy"></span><span>${esc(c.n)}</span></button>`).join("")}</div>
       </section>` : ""}
@@ -300,6 +301,8 @@
       ${PROMOS.length ? `<section class="sec"><div class="sec-h"><h2>Ofertas de la semana</h2><div class="arrows hide-m"><button data-act="rail" data-t="promoRail" data-v="-1" aria-label="Anterior">‹</button><button data-act="rail" data-t="promoRail" data-v="1" aria-label="Siguiente">›</button></div></div>
         <div class="rail promos" id="promoRail">${PROMOS.map(p => `<button class="promo" data-act="promo" data-r="${p.r || ""}"><img src="${img(p.img)}" alt="" loading="lazy"><span class="pill" style="background:${esc(p.c)}">Oferta</span><div><b>${esc(p.t)}</b><small>${esc(p.s)}</small></div></button>`).join("")}</div>
       </section>` : ""}
+
+      ${premiosHTML()}
 
       <section class="sec" id="rests"><div class="sec-h"><h2>${muni ? `Restaurantes en ${esc(muni)}` : "Restaurantes cerca de ti"}</h2></div>
         <div class="filters">
@@ -397,7 +400,7 @@
     const a = S.addr || {}, me = { ...(S.cli ? { nombre: S.cli.nombre, tel: S.cli.tel } : {}), ...load("cc_me", {}) };
     return `<div class="wrap co"><div>
       <a href="#/" class="muted">← Seguir pidiendo</a><h1 style="margin-top:10px">Finalizar pedido</h1>
-      ${CUENTA && !S.cli ? `<div class="co-login"><p>${CUENTA.obligatoria ? (CUENTA.rapido ? "🔒 <b>Para pedir, entra con tu nombre y tu móvil o correo.</b>" : "🔒 <b>Para pedir, entra con tu móvil o correo.</b> Te mandamos un código.") : "👤 Entra y guardamos tus datos para la próxima vez."}</p><button type="button" class="btn${CUENTA.obligatoria ? "" : " dark"}" data-act="login">Entrar</button></div>` : ""}
+      ${CUENTA && !S.cli ? `<div class="co-login"><p>${coLoginTxt()}</p><button type="button" class="btn${CUENTA.obligatoria ? "" : " dark"}" data-act="login">Entrar</button></div>` : ""}
       <form id="coForm" class="f" novalidate>
         <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
           <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
@@ -417,7 +420,7 @@
         </div></div>
         <div class="box"><h2><i>3</i>Propina para tu repartidor</h2><p class="muted" style="margin:-4px 0 10px">El 100 % es para quien te lo lleva.</p>
           <div class="seg"><label><input type="radio" name="tip" value="0" checked>Ahora no</label><label><input type="radio" name="tip" value="1">1 €</label><label><input type="radio" name="tip" value="2">2 €</label><label><input type="radio" name="tip" value="3">3 €</label></div></div>
-        <div class="box"><h2><i>4</i>Cupón</h2><div class="coupon"><input id="cupon" placeholder="${LIVE ? "Código de descuento" : "Prueba BIENVENIDA o CERCA10"}" value="${esc(S.coupon || "")}" autocomplete="off"><button type="button" class="ghost" data-act="coupon">${S.coupon ? "Quitar" : "Aplicar"}</button></div><div class="addr-msg" id="cupMsg">${S.coupon && CUPONES[S.coupon] ? `✅ ${esc(CUPONES[S.coupon].t)}` : ""}</div></div>
+        <div class="box"><h2><i>4</i>Cupón</h2><div class="coupon"><input id="cupon" placeholder="${LIVE ? "Código de descuento" : "Prueba BIENVENIDA o CERCA10"}" value="${esc(S.coupon || "")}" autocomplete="off"><button type="button" class="ghost" data-act="coupon">${S.coupon ? "Quitar" : "Aplicar"}</button></div><div class="my-cups" id="myCups"></div><div class="addr-msg" id="cupMsg">${S.coupon && CUPONES[S.coupon] ? `✅ ${esc(CUPONES[S.coupon].t)}` : ""}</div></div>
       </form></div>
       <aside class="side" style="display:block" id="coSum">${summaryHTML()}</aside></div>`;
   }
@@ -479,14 +482,17 @@
     if (LG.nuevo && name.length < 2) { m.textContent = "Escribe tu nombre."; $("#lgName").focus(); return; }
     const b = $("#lgOk"); b.disabled = true; b.textContent = "Comprobando…";
     try {
-      const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name });
+      const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name, ref: REF_IN ? REF_IN.code : "" });
       loggedIn(r);
     } catch (e) { m.textContent = e.message; }
     b.disabled = false; b.textContent = "Entrar";
   }
   function loggedIn(r) {
-    setCli({ token: r.token, ...r.cliente }); clearInterval(LG.timer); closeSheets();
-    toast(LG.nuevo ? `🎉 Cuenta creada. ¡Hola, ${r.cliente.nombre.split(" ")[0]}!` : `👋 Hola de nuevo, ${r.cliente.nombre.split(" ")[0]}`);
+    setCli({ token: r.token, ...r.cliente }); clearInterval(LG.timer); closeSheets(); save("cc_ref", null);
+    toast(r.regalo && refInfo ? `🎁 ¡Cuenta creada! Tienes ${eur0(refInfo.regalo)} de regalo de ${refInfo.nombre}` : LG.nuevo ? `🎉 Cuenta creada. ¡Hola, ${r.cliente.nombre.split(" ")[0]}!` : `👋 Hola de nuevo, ${r.cliente.nombre.split(" ")[0]}`);
+    const rb = $("#refBand"); if (rb) rb.outerHTML = `<div id="refBand"></div>`;
+    if (!location.hash || location.hash === "#/") { const pm = $("#premios"); if (pm) pm.outerHTML = premiosHTML(); }
+    setTimeout(myCupsInCheckout, 50);
     const after = LG.after; LG.after = null;
     // En el pedido no se vuelve a pintar el formulario (se perdería lo escrito): se quita el aviso y se rellenan nombre y teléfono si están vacíos
     const f = $("#coForm");
@@ -499,7 +505,7 @@
     if (name.length < 2) { msg.className = "addr-msg no"; msg.textContent = "Escribe tu nombre."; $("#lgQName").focus(); return; }
     btn.disabled = true; btn.textContent = "Entrando…";
     try {
-      const r = await api("POST", "/public/account/quick", { via: LG.via, dest: LG.dest, name, web: $("#lgWeb").value, ms: Date.now() - LG.shown });
+      const r = await api("POST", "/public/account/quick", { via: LG.via, dest: LG.dest, name, web: $("#lgWeb").value, ms: Date.now() - LG.shown, ref: REF_IN ? REF_IN.code : "" });
       LG.nuevo = r.nuevo; loggedIn(r);
     } catch (e) { msg.className = "addr-msg no"; msg.textContent = e.message; }
     btn.disabled = false; btn.textContent = "Entrar";
@@ -512,6 +518,7 @@
         <input name="nombre" value="${esc(c.nombre)}" maxlength="80" placeholder="Nombre" aria-label="Nombre">
         <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} ${CUENTA && CUENTA.rapido ? "" : "<small>(verificado)</small>"}</p>
         <div><button class="btn dark">Guardar</button></div></form></div>
+      <div id="accPrem"></div>
       <div class="box"><h2>Tus pedidos</h2><div id="accOrders"><p class="muted">Cargando…</p></div></div>
       <button class="ghost" data-act="logout">Cerrar sesión</button></div>`;
   }
@@ -520,7 +527,8 @@
     const f = $("#accF"); if (!f) return;
     f.onsubmit = async e => { e.preventDefault(); try { const r = await api("PUT", "/public/account/me", { nombre: f.nombre.value.trim() }); setCli({ ...S.cli, ...r.cliente }); toast("✅ Guardado"); } catch (ex) { if (ex.status === 401) { setCli(null); route_(); } toast(ex.message); } };
     try {
-      const r = await api("GET", "/public/account/me"); setCli({ ...S.cli, ...r.cliente });
+      const r = await api("GET", "/public/account/me"); setCli({ ...S.cli, ...r.cliente, ...(r.premios && r.premios.ref ? { ref: r.premios.ref.code } : {}) });
+      const pe = $("#accPrem"); if (pe) pe.innerHTML = premiosAccHTML(r.premios);
       const el = $("#accOrders"); if (!el) return;
       el.innerHTML = r.pedidos.length ? r.pedidos.map(o => `<div class="acc-o"><div><b>Pedido ${esc(o.code)}</b><small>${esc(new Date(String(o.created_at).replace(" ", "T") + "Z").toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" }))} · ${esc(ST_TXT[o.status] || o.status)}</small></div><div><b>${eur(o.total)}</b> <button class="ghost" data-act="seeorder" data-t="${esc(o.token)}">Ver</button></div></div>`).join("")
         : `<p class="muted">Aún no has hecho pedidos con tu cuenta.</p><a class="btn" href="#/">Pedir ahora</a>`;
@@ -532,6 +540,70 @@
       S.order = { live: true, token, n: D.code.replace("#", ""), created: Date.parse(String(D.created_at).replace(" ", "T") + "Z"), lines: D.lines, total: D.total, pago: D.pago };
       save("cc_order", S.order); location.hash = "#/seguimiento";
     } catch (e) { toast(e.message); }
+  }
+
+  // ---------- Premios: tarjeta de fidelidad e «invita a un amigo»
+  const PREM = LIVE && CUENTA && SET.premios ? SET.premios : { fid: null, ref: null };
+  const eur0 = n => (Math.round(n * 100) % 100 ? eur(n) : Math.round(n) + " €");
+  const REF_IN = (() => { // llega con ?ref=CODIGO: se guarda y se limpia la dirección
+    const c = new URLSearchParams(location.search).get("ref");
+    if (c && /^[A-Za-z0-9]{4,12}$/.test(c)) { save("cc_ref", { code: c.toUpperCase(), t: Date.now() }); history.replaceState(null, "", location.pathname + location.hash); }
+    const r = load("cc_ref", null); return r && Date.now() - r.t < 30 * 86400000 ? r : null;
+  })();
+  let refInfo = null;
+  if (PREM.ref && REF_IN && !S.cli) api("GET", "/public/ref/" + REF_IN.code).then(r => { refInfo = r; if (!location.hash || location.hash === "#/") { const b = $("#refBand"); if (b) b.outerHTML = refBandHTML(); } if (location.hash.startsWith("#/pedido")) { const t = $(".co-login p"); if (t) t.innerHTML = coLoginTxt(); } }).catch(() => save("cc_ref", null));
+  function coLoginTxt() {
+    if (refInfo) return `🎁 <b>${esc(refInfo.nombre)} te regala ${eur0(refInfo.regalo)}.</b> Crea tu cuenta para usarlo en este pedido.`;
+    if (CUENTA.obligatoria) return CUENTA.rapido ? "🔒 <b>Para pedir, entra con tu nombre y tu móvil o correo.</b>" : "🔒 <b>Para pedir, entra con tu móvil o correo.</b> Te mandamos un código.";
+    return PREM.fid ? `⭐ <b>Entra y suma un sello</b> por cada pedido con 5 estrellas: a los ${PREM.fid.n}, ${esc(PREM.fid.txt.toLowerCase())}.` : "👤 Entra y guardamos tus datos para la próxima vez.";
+  }
+  function refBandHTML() {
+    if (!refInfo || S.cli) return `<div id="refBand"></div>`;
+    return `<div id="refBand" class="ref-band fade-in"><span class="rb-e">🎁</span><div><b>${esc(refInfo.nombre)} te regala ${eur0(refInfo.regalo)}</b><small>en tu primer pedido${refInfo.min ? ` desde ${eur0(refInfo.min)}` : ""}. Crea tu cuenta en 10 segundos.</small></div><button class="btn" data-act="login">Lo quiero</button></div>`;
+  }
+  function premiosHTML() {
+    if (!PREM.fid && !PREM.ref) return "";
+    return `<section class="sec" id="premios"><div class="sec-h"><h2>Premios por pedir</h2></div><div class="prem">
+      ${PREM.fid ? `<div class="prem-c fid"><div class="pc-e">🍔</div><h3>${PREM.fid.n} pedidos ⭐⭐⭐⭐⭐ = ${esc(PREM.fid.txt)}</h3><p>Valora tus pedidos con 5 estrellas y al llegar a ${PREM.fid.n} te regalamos ${esc(PREM.fid.txt.toLowerCase())} (hasta ${eur(PREM.fid.valor)}).</p>
+        <div class="stamps">${Array.from({ length: Math.min(PREM.fid.n, 10) }, (_, i) => `<i class="${i === Math.min(PREM.fid.n, 10) - 1 ? "last" : ""}">${i === Math.min(PREM.fid.n, 10) - 1 ? "🍔" : "⭐"}</i>`).join("")}</div>
+        <button class="btn dark" data-act="${S.cli ? "goacc" : "login"}">${S.cli ? "Ver mis sellos" : "Empezar a sumar"}</button></div>` : ""}
+      ${PREM.ref ? `<div class="prem-c ref"><div class="pc-e">🍟</div><h3>Invita a un amigo: ${esc(PREM.ref.txt.toLowerCase())}</h3><p>Tu amigo ahorra ${eur0(PREM.ref.amigo)} en su primer pedido${PREM.ref.min ? ` (desde ${eur0(PREM.ref.min)})` : ""} y tú ganas ${esc(PREM.ref.txt.toLowerCase())} cuando lo recibe.</p>
+        <button class="btn" data-act="${S.cli ? "share" : "login"}">${S.cli ? "Invitar ahora" : "Conseguir mi enlace"}</button></div>` : ""}
+    </div></section>`;
+  }
+  const refLink = code => location.origin + location.pathname + "?ref=" + encodeURIComponent(code);
+  async function shareRef() {
+    if (!S.cli) return openLogin();
+    let code = S.cli.ref;
+    if (!code) { try { const r = await api("GET", "/public/account/me"); code = r.premios && r.premios.ref && r.premios.ref.code; if (code) setCli({ ...S.cli, ref: code }); } catch (e) { return toast(e.message); } }
+    if (!code) return;
+    const link = refLink(code), txt = `🍔 Te regalo ${eur0(PREM.ref.amigo)} para tu primer pedido en ComidaCerca. Pide aquí: ${link}`;
+    if (navigator.share) { try { await navigator.share({ title: "ComidaCerca", text: txt }); return; } catch (e) { if (e.name === "AbortError") return; } }
+    try { await navigator.clipboard.writeText(txt); toast("📋 Enlace copiado. ¡Pégalo en WhatsApp!"); } catch (e) { window.open("https://wa.me/?text=" + encodeURIComponent(txt), "_blank", "noopener"); }
+  }
+  function premiosAccHTML(P) {
+    if (!P) return "";
+    const f = P.fid, r = P.ref;
+    return `${P.cupones.length ? `<div class="box prem-box"><h2>🎁 Tus regalos</h2>${P.cupones.map(c => `<div class="acc-o"><div><b>${esc(c.txt)}</b><small>${eur(c.value)} de descuento${c.min ? ` · pedido desde ${eur0(c.min)}` : ""} · hasta el ${esc(new Date(c.expires + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" }))}</small><small>Código <b>${esc(c.code)}</b></small></div><button class="btn" data-act="usecup" data-c="${esc(c.code)}">Usar</button></div>`).join("")}</div>` : ""}
+      ${f ? `<div class="box"><h2>⭐ Tu tarjeta de sellos</h2><p class="muted" style="margin:0 0 10px">Cada pedido que valoras con 5 estrellas suma un sello. Con ${f.n}: ${esc(f.txt.toLowerCase())}.</p>
+        <div class="stamps big">${Array.from({ length: f.n }, (_, i) => `<i class="${i < f.llevas ? "on" : ""}${i === f.n - 1 ? " last" : ""}">${i === f.n - 1 ? "🍔" : i < f.llevas ? "⭐" : ""}</i>`).join("")}</div>
+        <p style="margin:10px 0 0"><b>${f.llevas} de ${f.n}</b> · ${f.n - f.llevas === 1 ? "¡Solo te falta 1!" : `Te faltan ${f.n - f.llevas}`}</p></div>` : ""}
+      ${r ? `<div class="box"><h2>🍟 Invita a tus amigos</h2><p class="muted" style="margin:0 0 10px">Ellos ahorran ${eur0(r.amigo)} en su primer pedido${r.min ? ` (desde ${eur0(r.min)})` : ""}. Tú ganas ${esc(r.txt.toLowerCase())} por cada amigo que reciba su pedido.</p>
+        <div class="ref-link"><input readonly value="${esc(refLink(r.code))}" aria-label="Tu enlace para invitar"><button class="btn" data-act="share">Compartir</button></div>
+        <p class="muted" style="margin:8px 0 0">Tu código: <b>${esc(r.code)}</b> · Amigos que han pedido: <b>${r.pidieron}</b>${r.invitados > r.pidieron ? ` · Pendientes: ${r.invitados - r.pidieron}` : ""}</p></div>` : ""}`;
+  }
+  function applyCup(code) {
+    S.coupon = null; save("cc_coupon", null);
+    location.hash = "#/pedido";
+    setTimeout(() => { const i = $("#cupon"), b = $("[data-act=coupon]"); if (i && b) { i.value = code; b.click(); i.scrollIntoView({ behavior: "smooth", block: "center" }); } else toast("Añade algo al pedido y usa el código " + code); }, 120);
+  }
+  async function myCupsInCheckout() {
+    const el = $("#myCups"); if (!el || !S.cli) return;
+    try {
+      const r = await api("GET", "/public/account/me"); const cs = (r.premios && r.premios.cupones) || [];
+      if (r.premios && r.premios.ref) setCli({ ...S.cli, ref: r.premios.ref.code });
+      el.innerHTML = cs.filter(c => c.code !== S.coupon).map(c => `<button type="button" class="chip gift" data-act="usecup" data-c="${esc(c.code)}">🎁 ${esc(c.txt)} · −${eur(c.value)}</button>`).join("");
+    } catch (e) {}
   }
 
   function viewTrack() {
@@ -739,7 +811,7 @@
     lastRoute = h;
     $$("#tabbar a").forEach(a => a.classList.toggle("on", (a.dataset.t === "inicio" && (!view || view === "r")) || (a.dataset.t === "pedido" && view === "pedido") || (a.dataset.t === "seguir" && view === "seguimiento")));
     if (view === "r") bindRest();
-    if (view === "pedido") bindCheckout();
+    if (view === "pedido") { bindCheckout(); myCupsInCheckout(); }
     if (view === "seguimiento") startTrack();
     if (view === "cuenta") bindAccount();
     if (!view || view === "") { bindHome(); startHero(); }
@@ -907,7 +979,7 @@
     }
     else if (a === "coupon") {
       const inp = $("#cupon"), m = $("#cupMsg");
-      const btn = t; const done = () => { const cs = $("#coSum"); if (cs) cs.innerHTML = summaryHTML(); paintCartBits(); };
+      const btn = t; const done = () => { const cs = $("#coSum"); if (cs) cs.innerHTML = summaryHTML(); paintCartBits(); myCupsInCheckout(); };
       if (S.coupon) { S.coupon = null; save("cc_coupon", null); inp.value = ""; m.className = "addr-msg"; m.textContent = "Cupón quitado."; btn.textContent = "Aplicar"; done(); return; }
       const c = inp.value.trim().toUpperCase();
       if (LIVE && c) {
@@ -924,9 +996,12 @@
     }
     else if (a === "submitco") { if (Date.now() - lastSubmit > 700) { lastSubmit = Date.now(); $("#coForm").requestSubmit(); } }
     else if (a === "call") toast("📞 En la versión real podrás llamar o escribir a tu repartidor");
-    else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); if (S.order?.live) api("POST", `/public/orders/${S.order.token}/rate`, { stars: +t.dataset.v }).catch(() => {}); toast("¡Gracias por tu valoración!"); $$(".stars button").forEach(b => (b.disabled = true)); }
+    else if (a === "rate") { $$(".stars button").forEach(b => b.classList.toggle("on", +b.dataset.v <= +t.dataset.v)); if (S.order?.live) api("POST", `/public/orders/${S.order.token}/rate`, { stars: +t.dataset.v }).then(r => { const p = r.premio; if (!p) return; if (p.nuevo) toast(`🎉 ¡Has ganado: ${p.txt}! Lo tienes en Tu cuenta`); else if (+t.dataset.v === 5) toast(`⭐ ¡Sello conseguido! Llevas ${p.llevas} de ${p.n} para ${p.txt.toLowerCase()}`); }).catch(() => {}); toast("¡Gracias por tu valoración!"); $$(".stars button").forEach(b => (b.disabled = true)); }
     else if (a === "reorder") { S.order.lines.forEach(l => DISH[l.did] && addLine(l.did, l.opts || [], l.note || "", l.q)); location.hash = "#/pedido"; }
-    else if (a === "login") openLogin();
+    else if (a === "login") openLogin(refInfo && !S.cli ? `🎁 ${refInfo.nombre} te regala ${eur0(refInfo.regalo)} en tu primer pedido. Crea tu cuenta para recibirlo.` : "");
+    else if (a === "goacc") location.hash = "#/cuenta";
+    else if (a === "share") shareRef();
+    else if (a === "usecup") applyCup(t.dataset.c);
     else if (a === "seeorder") seeOrder(t.dataset.t);
     else if (a === "logout") { api("POST", "/public/account/logout").catch(() => {}); setCli(null); toast("Has cerrado sesión"); location.hash = "#/"; }
     else if (a === "soon") toast("📩 Pronto abriremos el formulario. ¡Gracias por tu interés!");

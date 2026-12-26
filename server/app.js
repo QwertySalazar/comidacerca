@@ -7,6 +7,7 @@ const crypto = require("crypto");
 const db = require("./db");
 const A = require("./auth");
 const C = require("./clientes");
+const P = require("./premios");
 const { q, one } = db;
 
 const BASE = (process.env.BASE_PATH || "/comidacerca/api").replace(/\/$/, "");
@@ -76,14 +77,14 @@ function coerce(type, v, label) {
   }
 }
 
-// ---------- Entidades editables desde el panel
+// ---------- Entidades editables desde el panel (los cupones-premio personales no salen en la lista de cupones)
 const ENT = {
   kitchens: { perm: "cocinas", label: "cocina", order: "active DESC, name", f: { name: "str*:120", address: "str:255", phone: "str:30", lat: "num?", lon: "num?", active: "bool" } },
   categories: { perm: "carta", label: "categoría", order: "sort, id", f: { name: "str*:80", image: "img", sort: "int", active: "bool" } },
   brands: { perm: "carta", label: "marca", order: "sort, id", f: { name: "str*:120", tipo: "str:120", color: "color", cover: "img", cats: "json", envio: "money", minimo: "money", t_min: "int", t_max: "int", promo: "str:80", featured: "bool", active: "bool", sort: "int" } },
   dishes: { perm: "carta", label: "plato", order: "brand_id, sort, id", filter: ["brand_id"], f: { brand_id: "int", section: "str*:80", name: "str*:120", descr: "text", price: "money", image: "img", tag: "str:40", popular: "bool", active: "bool", sort: "int", options: "options" } },
   promos: { perm: "ofertas", label: "oferta", order: "sort, id", f: { title: "str*:80", subtitle: "str:140", image: "img", brand_id: "int?", color: "color", active: "bool", sort: "int" } },
-  coupons: { perm: "ofertas", label: "cupón", order: "active DESC, code", f: { code: "code*", kind: "enum:fijo,pct", value: "money", min: "money", max_uses: "int?", expires: "date?", active: "bool" } }
+  coupons: { perm: "ofertas", label: "cupón", order: "active DESC, code", where: "customer_id IS NULL", f: { code: "code*", kind: "enum:fijo,pct", value: "money", min: "money", max_uses: "int?", expires: "date?", active: "bool" } }
 };
 const LABELS = { name: "Nombre", address: "Dirección", phone: "Teléfono", title: "Título", section: "Sección", code: "Código", price: "Precio", value: "Valor" };
 
@@ -116,20 +117,22 @@ async function geocode(address, cp, muni, center) {
   return null;
 }
 
-async function couponCheck(code, sub) {
+async function couponCheck(code, sub, cli) {
   code = String(code || "").trim().toUpperCase(); if (!code) return null;
   const c = await one("SELECT * FROM coupons WHERE code = ? AND active = 1", [code]);
   if (!c) throw bad("Ese cupón no existe");
+  const why = await P.checkPersonal(c, cli); if (why) throw bad(why);
   if (c.expires && c.expires < new Date().toISOString().slice(0, 10)) throw bad("Ese cupón ha caducado");
   if (c.max_uses != null && c.uses >= c.max_uses) throw bad("Ese cupón ya se ha agotado");
   if (sub < +c.min) throw bad(`Este cupón es para pedidos desde ${(+c.min).toFixed(2).replace(".", ",")} €`);
   const desc = c.kind === "pct" ? r2(sub * Math.min(100, +c.value) / 100) : Math.min(sub, +c.value);
-  return { code: c.code, desc, kind: c.kind, value: +c.value, min: +c.min, txt: c.kind === "pct" ? `${+c.value} % de descuento` : `${(+c.value).toFixed(2).replace(".", ",")} € de descuento` };
+  return { code: c.code, desc, kind: c.kind, value: +c.value, min: +c.min, txt: c.label ? `${c.label}: ${(+c.value).toFixed(2).replace(".", ",")} € de descuento` : c.kind === "pct" ? `${+c.value} % de descuento` : `${(+c.value).toFixed(2).replace(".", ",")} € de descuento` };
 }
 
 // ---------- Rutas públicas
 async function catalog() {
   const s = await db.settings();
+  const pr = await P.cfg();
   const [brands, dishes, cats, promos, kitchens, zones, ratings] = await Promise.all([
     q("SELECT * FROM brands WHERE active = 1 ORDER BY sort, id"),
     q("SELECT d.* FROM dishes d JOIN brands b ON b.id = d.brand_id WHERE d.active = 1 AND b.active = 1 ORDER BY d.sort, d.id"),
@@ -145,6 +148,7 @@ async function catalog() {
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
     settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
+      premios: { fid: pr.fid.on ? { n: pr.fid.n, valor: pr.fid.valor, txt: pr.fid.txt } : null, ref: pr.ref.on ? { amigo: pr.ref.amigo, min: pr.ref.min, valor: pr.ref.valor, txt: pr.ref.txt } : null },
       cuenta: s.registro_rapido === "1" ? { rapido: true, obligatoria: s.solo_cuenta === "1", email: true, sms: true } : { obligatoria: s.solo_cuenta === "1" && (C.channels().email || C.channels().sms), ...C.channels() } },
     restaurantes: brands.map(b => {
       let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
@@ -221,7 +225,7 @@ async function createOrder(b, ip, cli) {
   const envioGratis = +s.envio_gratis || 0;
   const delivery = envioGratis && sub >= envioGratis ? 0 : Math.max(...brandsIn.map(x => +x.envio));
   const service = +s.servicio || 0;
-  const cup = b.cupon ? await couponCheck(b.cupon, sub) : null;
+  const cup = b.cupon ? await couponCheck(b.cupon, sub, cli) : null;
   const discount = r2((cup ? cup.desc : 0) + segundaDesc(lines, D, s.segunda_pct));
   const total = r2(Math.max(0, sub + delivery + service - discount + tip));
   let kitchen = await one("SELECT * FROM kitchens WHERE id = ? AND active = 1", [zone.kitchen_id]);
@@ -256,6 +260,12 @@ async function publicOrder(token) {
     kitchen: { n: o.kname || "Cocina", lat: o.klat, lon: o.klon }, dest: { lat: o.lat, lon: o.lon }, rider: o.rname ? o.rname.split(" ")[0] : null, rider_pos: live,
     lines: parseItems(o).map(l => ({ q: l.q, n: l.n, t: l.t, did: l.did, opts: l.opts, note: l.note })), total: +o.total, pago: PAYS[o.pay_method] || o.pay_method,
     dir: o.address + (o.floor ? ", " + o.floor : ""), cp: o.cp, muni: o.muni, eta_max: o.eta_max, rating: o.rating, now: new Date().toISOString().slice(0, 19).replace("T", " ") };
+}
+
+// Cuenta nueva con código de invitación: regalo para el amigo. No se manda el id interno.
+async function withRef(r, ref) {
+  if (r.nuevo && ref) { try { r.regalo = await P.onSignup(r.id, ref); } catch (e) { console.error("invitación:", e.message); } }
+  delete r.id; return r;
 }
 
 // ---------- Panel
@@ -335,6 +345,7 @@ async function setStatus(user, id, status, reason) {
   if (status === "cancelado") { sets.push("cancel_reason = ?"); p.push(str(reason, 200, true, "Motivo")); }
   p.push(id);
   await q(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`, p);
+  if (status === "entregado" && o.status !== "entregado") P.onDelivered(id).catch(e => console.error("premio amigo:", e.message));
 }
 async function stats(user) {
   const t0 = madridDayStartUTC(), w0 = madridDayStartUTC(6);
@@ -428,17 +439,20 @@ async function route(req, res) {
   if (p === "/health") { const r = await one("SELECT COUNT(*) n FROM users"); return send(res, 200, { status: "ok", users: r.n }); }
   // Público
   if (p === "/public/catalog" && M === "GET") return send(res, 200, await catalog());
-  if (p === "/public/coupon" && M === "POST") { const b = await body(); return send(res, 200, await couponCheck(b.code, num(b.subtotal || 0, "Subtotal", { min: 0 }))); }
+  if (p === "/public/coupon" && M === "POST") { const b = await body(); return send(res, 200, await couponCheck(b.code, num(b.subtotal || 0, "Subtotal", { min: 0 }), await C.fromToken(clientToken(req)))); }
+  if (seg[0] === "public" && seg[1] === "ref" && seg[2] && M === "GET") { const r = await P.refInfo(seg[2]); if (!r) throw new E(404, "Ese código de invitación no existe"); return send(res, 200, r); }
   if (p === "/public/orders" && M === "POST") return send(res, 201, await createOrder(await body(), ipOf(req), await C.fromToken(clientToken(req))));
   // Cuenta de cliente (código por correo o SMS)
   if (p === "/public/account/code" && M === "POST") return send(res, 200, await C.requestCode(await body(), ipOf(req)));
   if (p === "/public/account/verify" && M === "POST") {
     const ip = ipOf(req), key = "cli|" + ip; if (A.tooMany(key)) throw new E(429, "Demasiados intentos. Espera 15 minutos.");
-    try { const r = await C.verifyCode(await body(), ip); A.ok(key); return send(res, 200, r); } catch (e) { if (e.code === 400) A.fail(key); throw e; }
+    const b = await body(); let r;
+    try { r = await C.verifyCode(b, ip); A.ok(key); } catch (e) { if (e.code === 400) A.fail(key); throw e; }
+    return send(res, 200, await withRef(r, b.ref));
   }
   if (p === "/public/account/quick" && M === "POST") {
     if ((await db.settings()).registro_rapido !== "1") throw new E(403, "Ahora hay que entrar con un código");
-    return send(res, 200, await C.quick(await body(), ipOf(req)));
+    const b = await body(); return send(res, 200, await withRef(await C.quick(b, ipOf(req)), b.ref));
   }
   if (p === "/public/account/logout" && M === "POST") { await C.logout(clientToken(req)); return send(res, 200, { ok: true }); }
   if (p === "/public/account/me") {
@@ -446,13 +460,14 @@ async function route(req, res) {
     if (M === "PUT") { const b = await body(); const n = str(b.nombre, 80, true, "Nombre"); await q("UPDATE customers SET name = ? WHERE id = ?", [n, cli.id]); cli.name = n; }
     // Sesión sin código (registro rápido): solo los pedidos hechos desde que entró
     const os = await q(`SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ? ${cli.s_verified ? "" : "AND created_at >= ?"} ORDER BY id DESC LIMIT 15`, cli.s_verified ? [cli.id] : [cli.id, cli.s_created]);
-    return send(res, 200, { cliente: C.pub(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })) });
+    return send(res, 200, { cliente: C.pub(cli), premios: await P.status(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })) });
   }
   if (seg[0] === "public" && seg[1] === "orders" && seg[2] && M === "GET" && !seg[3]) return send(res, 200, await publicOrder(seg[2]));
   if (seg[0] === "public" && seg[1] === "orders" && seg[3] === "rate" && M === "POST") {
     const b = await body(); const st = Math.round(num(b.stars, "Valoración", { min: 1, max: 5 }));
-    await q("UPDATE orders SET rating = ? WHERE token = ? AND status = 'entregado' AND rating IS NULL", [st, String(seg[2]).slice(0, 32)]);
-    return send(res, 200, { ok: true });
+    const tk = String(seg[2]).slice(0, 32);
+    const r = await q("UPDATE orders SET rating = ? WHERE token = ? AND status = 'entregado' AND rating IS NULL", [st, tk]);
+    return send(res, 200, { ok: true, premio: r.affectedRows ? await P.onRated(tk) : null });
   }
   // Acceso
   if (p === "/auth/login" && M === "POST") {
@@ -527,6 +542,18 @@ async function route(req, res) {
     for (const k of Object.keys(val)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);
     return send(res, 200, await db.settings());
   }
+  if (p === "/admin/premios") {
+    need(user, "ofertas");
+    if (M === "PUT") {
+      const b = await body(), D = P.DEFAULTS;
+      const val = { fid_on: () => String(bool(b.fid_on)), ref_on: () => String(bool(b.ref_on)), fid_txt: () => str(b.fid_txt, 60, true, "Premio de fidelidad"), ref_txt: () => str(b.ref_txt, 60, true, "Premio por invitar"),
+        fid_n: () => String(Math.round(num(b.fid_n, "Pedidos para el premio", { min: 1, max: 100 }))), ref_max_mes: () => String(Math.round(num(b.ref_max_mes, "Máximo de premios al mes", { min: 1, max: 999 }))),
+        premio_dias: () => String(Math.round(num(b.premio_dias, "Días de validez", { min: 1, max: 730 }))) };
+      ["fid_valor", "ref_amigo", "ref_amigo_min", "ref_valor"].forEach(k => (val[k] = () => String(Math.round(num(b[k] || 0, "Importe", { min: 0, max: 999 }) * 100) / 100)));
+      for (const k of Object.keys(D)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);
+    }
+    return send(res, 200, await P.adminGet());
+  }
   if (p === "/admin/upload" && M === "POST") { if (!["carta", "ofertas", "ajustes"].some(x => has(user, x))) throw new E(403, "Sin permiso"); return send(res, 200, { url: await upload(await body()) }); }
   if (p === "/admin/demo" && M === "POST") { need(user, "ajustes"); return send(res, 200, await loadDemo()); }
 
@@ -579,7 +606,7 @@ async function route(req, res) {
     const ent = ENT[seg[2]], table = seg[2]; need(user, ent.perm);
     const id = seg[3] ? parseInt(seg[3]) : null;
     if (M === "GET") {
-      const w = [], pr = []; (ent.filter || []).forEach(f => { const v = u.searchParams.get(f); if (v) { w.push(`${f} = ?`); pr.push(v); } });
+      const w = ent.where ? [ent.where] : [], pr = []; (ent.filter || []).forEach(f => { const v = u.searchParams.get(f); if (v) { w.push(`${f} = ?`); pr.push(v); } });
       return send(res, 200, await q(`SELECT * FROM ${table} ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY ${ent.order}`, pr));
     }
     if (M === "DELETE" && id) {
@@ -611,7 +638,7 @@ async function ensureOwner() {
   await q("INSERT INTO users (username, name, pass, role, perms, is_owner, active, created_at) VALUES (?, ?, ?, 'Administrador', ?, 1, 1, UTC_TIMESTAMP())", [u.toLowerCase(), "Administrador", A.hash(pw), JSON.stringify(A.ALL)]);
   console.log("Cuenta de administrador creada:", u);
 }
-function boot() { if (!ready) ready = db.init().then(C.init).then(ensureOwner).catch(e => { ready = null; throw e; }); return ready; }
+function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).catch(e => { ready = null; throw e; }); return ready; }
 
 const server = http.createServer(async (req, res) => {
   try { await boot(); await route(req, res); }

@@ -641,7 +641,10 @@
         <div class="frow"><label>Envío gratis desde (€)<span class="help">0 = nunca gratis</span><input name="envio_gratis" type="number" step="0.01" min="0" value="${esc(s.envio_gratis)}"></label><label>Gastos de gestión por pedido (€)<input name="servicio" type="number" step="0.01" min="0" value="${esc(s.servicio)}"></label></div>
         <div><label>📏 Envío por radio desde la cocina más cercana<span class="help">Distancia en línea recta desde el cliente (o el centro de su CP) a la cocina activa más cercana. Más lejos que el último radio = el último precio. Los CP con precio fijo en <a href="#/zonas">Zonas de reparto</a> mandan sobre esto.</span></label>
           <table class="t" id="kmT" style="max-width:420px"><thead><tr><th>Desde</th><th>Hasta (km)</th><th>Precio (€)</th><th></th></tr></thead><tbody></tbody></table>
-          <button type="button" class="btn ghost sm" id="kmAdd" style="margin-top:6px">+ Añadir radio</button></div>
+          <button type="button" class="btn ghost sm" id="kmAdd" style="margin-top:6px">+ Añadir radio</button>
+          <div id="kmMap" style="height:420px;border-radius:12px;margin-top:12px;border:1px solid var(--line,#e8e2da);background:#f4f1ec"></div>
+          <div id="kmLeg" class="small" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px"></div>
+          <p class="help" style="margin:4px 0 0">Los cambios se ven en el mapa al momento; se aplican a la tienda al pulsar «Guardar ajustes». Los puntos son los códigos postales con el precio que paga cada uno (borde negro = precio fijo).</p></div>
         <div class="frow"><label>Descuento en la 2ª unidad (%)<span class="help">«Lleva otro y ahorra». 0 = desactivado. No se aplica a bebidas, extras ni platos 2x1</span><input name="segunda_pct" type="number" step="1" min="0" max="90" value="${esc(s.segunda_pct ?? 0)}"></label></div>
         <label class="sw"><input type="checkbox" name="registro_rapido" ${s.registro_rapido === "1" ? "checked" : ""}>Registro rápido sin código (nombre y móvil o correo)</label>
         <p class="help" style="margin:-6px 0 4px">Temporal, mientras no haya envío de correos o SMS fiable. Desactívalo para pedir el código de 6 cifras.</p>
@@ -658,8 +661,51 @@
     let kmRows = []; try { kmRows = JSON.parse(s.envio_km || "[]").map(([k, p]) => [+k, +p]); } catch (e) {}
     if (!kmRows.length) kmRows = [[2, 2.99], [4, 3.99], [6, 4.99], [9, 5.99], [12, 6.99]];
     const kmRead = () => $$("#kmT tbody tr").filter(tr => $("[data-kk]", tr)).map(tr => [$("[data-kk]", tr).value, $("[data-kp]", tr).value]);
-    const kmPaint = () => { const b = $("#kmT tbody"); b.innerHTML = kmRows.map(([k, p], i) => `<tr><td class="muted">${i ? String(kmRows[i - 1][0]).replace(".", ",") + " km" : "0 km"}</td><td><input type="number" step="0.1" min="0.1" max="200" data-kk value="${esc(k)}" style="width:80px"></td><td><input type="number" step="0.01" min="0" max="99" data-kp value="${esc(p)}" style="width:80px"></td><td>${kmRows.length > 1 ? `<button type="button" class="icon" data-kdel="${i}" title="Quitar">🗑</button>` : ""}</td></tr>`).join("") + `<tr><td class="muted" colspan="2">Más de ${String(kmRows[kmRows.length - 1][0]).replace(".", ",")} km</td><td class="muted" colspan="2">${eur(kmRows[kmRows.length - 1][1])}</td></tr>`; };
+    let kmPaint = () => { const b = $("#kmT tbody"); b.innerHTML = kmRows.map(([k, p], i) => `<tr><td class="muted">${i ? String(kmRows[i - 1][0]).replace(".", ",") + " km" : "0 km"}</td><td><input type="number" step="0.1" min="0.1" max="200" data-kk value="${esc(k)}" style="width:80px"></td><td><input type="number" step="0.01" min="0" max="99" data-kp value="${esc(p)}" style="width:80px"></td><td>${kmRows.length > 1 ? `<button type="button" class="icon" data-kdel="${i}" title="Quitar">🗑</button>` : ""}</td></tr>`).join("") + `<tr><td class="muted" colspan="2">Más de ${String(kmRows[kmRows.length - 1][0]).replace(".", ",")} km</td><td class="muted" colspan="2">${eur(kmRows[kmRows.length - 1][1])}</td></tr>`; };
+    // Mapa de radios (como Uber): anillos de colores alrededor de cada cocina y los CP con su precio
+    const kmCol = (i, n) => `hsl(${n > 1 ? Math.round(140 - 140 * i / (n - 1)) : 140},70%,42%)`;
+    let kmM = null, kmLay = null, kmData = null, kmGrid = null;
+    const kmDraw = () => {
+      const n = kmRows.length, ok = kmRows.every(([k, p]) => k > 0 && p >= 0);
+      $("#kmLeg").innerHTML = ok ? kmRows.map(([k, p], i) => `<span><i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${kmCol(i, n)};vertical-align:-1px;margin-right:4px"></i>${i ? String(kmRows[i - 1][0]).replace(".", ",") : 0}–${String(k).replace(".", ",")} km · <b>${eur(p)}</b></span>`).join("") + `<span class="muted">Más lejos · ${eur(kmRows[n - 1][1])}</span>` : "";
+      if (!kmM || !kmData || !ok) return;
+      kmLay.clearLayers();
+      const ks = kmData.ks, price = d => (kmRows.find(([k]) => d <= k + 1e-9) || kmRows[n - 1])[1];
+      kmGrid.redraw(); // zonas pintadas según la cocina más cercana (lo mismo que cobra la tienda)
+      // precio de cada anillo, hacia el norte de cada cocina y solo donde esa cocina es la más cercana
+      ks.forEach(k => kmRows.forEach(([r, p], i) => { const mid = ((i ? kmRows[i - 1][0] : 0) + r) / 2, pt = { lat: k.lat + mid / 111.32, lon: k.lon };
+        if (ks.some(o => o !== k && kmDist(pt, o) < mid - 0.05)) return;
+        L.marker([pt.lat, pt.lon], { interactive: false, icon: L.divIcon({ className: "", iconSize: [50, 16], iconAnchor: [25, 8], html: `<div style="background:#fff;border:1.5px solid ${kmCol(i, n)};color:#1d1a17;border-radius:8px;font:700 10px/13px system-ui;text-align:center;white-space:nowrap;box-shadow:0 1px 2px #0003">${eur(p)}</div>` }) }).addTo(kmLay); }));
+      kmData.zs.forEach(z => { if (z.lat == null || !ks.length) return; const d = Math.min(...ks.map(k => kmDist(z, k))), fixed = z.envio != null, pz = fixed ? +z.envio : price(d);
+        const i = kmRows.findIndex(([k]) => d <= k + 1e-9), c = kmCol(i < 0 ? n - 1 : i, n);
+        L.circleMarker([z.lat, z.lon], { radius: 5, color: fixed ? "#1d1a17" : "#fff", weight: fixed ? 2 : 1, fillColor: c, fillOpacity: 1 }).bindTooltip(`<b>${esc(z.cp)}</b> ${esc(z.muni || "")}<br>${eur(pz)} · ${fixed ? "precio fijo" : "por radio"} · ${d.toFixed(1).replace(".", ",")} km`).addTo(kmLay); });
+      ks.forEach(k => L.marker([k.lat, k.lon], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: '<div style="width:30px;height:30px;border-radius:50%;background:#e8452c;border:2px solid #fff;box-shadow:0 1px 4px #0005;display:grid;place-items:center;font-size:15px">🍳</div>' }), zIndexOffset: 1000 }).bindTooltip(esc(k.name)).addTo(kmLay));
+    };
+    const kmDist = (a, b) => { const t = Math.PI / 180, x = Math.sin((b.lat - a.lat) * t / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin((b.lon - a.lon) * t / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+    (async () => {
+      try {
+        if (!window.L) await new Promise((ok, ko) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(l); const sc = document.createElement("script"); sc.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; sc.onload = ok; sc.onerror = () => ko(new Error("No se pudo cargar el mapa")); document.head.appendChild(sc); });
+        const [ks, zs] = await Promise.all([api("GET", "/admin/e/kitchens"), api("GET", "/admin/zones").catch(() => [])]);
+        const el = $("#kmMap"); if (!el) return;
+        kmData = { ks: (Array.isArray(ks) ? ks : ks.rows || []).filter(k => k.active && k.lat != null && k.lon != null).map(k => ({ ...k, lat: +k.lat, lon: +k.lon })), zs: zs.map(z => ({ ...z, lat: z.lat == null ? null : +z.lat, lon: z.lon == null ? null : +z.lon })) };
+        if (!kmData.ks.length) { el.innerHTML = '<p class="muted" style="padding:16px">Pon la ubicación de tus cocinas (en Cocinas) para ver aquí los radios.</p>'; return; }
+        kmM = L.map(el, { scrollWheelZoom: false }); L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 17, maxZoom: 19, attribution: "Tiles &copy; Esri" }).addTo(kmM);
+        // Capa que colorea cada punto con el tramo de su cocina más cercana (bloques de 2 px)
+        const Grid = L.GridLayer.extend({ createTile(c) {
+          const t = document.createElement("canvas"), S = 256, B = 2; t.width = t.height = S; const g = t.getContext("2d"), o = c.scaleBy(L.point(S, S)), n = kmRows.length, cols = kmRows.map((_, i) => kmCol(i, n).replace("hsl", "hsla").replace(")", ",0.38)"));
+          for (let y = 0; y < S; y += B) for (let x = 0; x < S; x += B) { const ll = kmM.unproject(o.add(L.point(x + B / 2, y + B / 2)), c.z), pt = { lat: ll.lat, lon: ll.lng };
+            let d = Infinity; for (const k of kmData.ks) { const e = kmDist(pt, k); if (e < d) d = e; }
+            const i = kmRows.findIndex(([r]) => d <= r + 1e-9); if (i < 0) continue; g.fillStyle = cols[i]; g.fillRect(x, y, B, B); }
+          return t; } });
+        kmGrid = new Grid({ opacity: 1, zIndex: 2 }).addTo(kmM);
+        kmLay = L.layerGroup().addTo(kmM);
+        const far = kmRows[kmRows.length - 1][0], bb = kmData.ks.flatMap(k => { const dLa = far / 111.32, dLo = far / (111.32 * Math.cos(k.lat * Math.PI / 180)); return [[k.lat - dLa, k.lon - dLo], [k.lat + dLa, k.lon + dLo]]; }); kmM.fitBounds(bb, { padding: [10, 10] });
+        kmDraw();
+      } catch (er) { const el = $("#kmMap"); if (el) el.innerHTML = `<p class="muted" style="padding:16px">${esc(er.message)}</p>`; }
+    })();
+    const kmPaint0 = kmPaint; kmPaint = () => { kmPaint0(); kmDraw(); };
     kmPaint();
+    $("#kmT").oninput = () => { const r = kmRead().map(([k, p]) => [+k, +p]); if (r.every(([k, p]) => k > 0 && p >= 0)) { kmRows = r.slice().sort((a, c) => a[0] - c[0]); kmDraw(); } };
     $("#kmT").onchange = () => { kmRows = kmRead().map(([k, p]) => [+k, +p]).sort((a, c) => a[0] - c[0]); kmPaint(); };
     $("#kmT").onclick = e => { const b = e.target.closest("[data-kdel]"); if (!b) return; kmRows = kmRead().map(([k, p]) => [+k, +p]); kmRows.splice(+b.dataset.kdel, 1); kmPaint(); };
     $("#kmAdd").onclick = () => { kmRows = kmRead().map(([k, p]) => [+k, +p]); const l = kmRows[kmRows.length - 1] || [0, 2.99]; kmRows.push([l[0] + 3, Math.round((l[1] + 1) * 100) / 100]); kmPaint(); };

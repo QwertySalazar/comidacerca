@@ -42,7 +42,9 @@ const SCHEMA = [
   // Contraseña del cliente. hist_desde: si alguien pone contraseña a una cuenta antigua sin demostrar que es suya,
   // con la contraseña solo ve lo hecho desde ese momento (el historial anterior vuelve al entrar con código).
   `ALTER TABLE customers ADD COLUMN pass VARCHAR(255) NULL`,
-  `ALTER TABLE customers ADD COLUMN hist_desde DATETIME NULL`
+  `ALTER TABLE customers ADD COLUMN hist_desde DATETIME NULL`,
+  // Alta pendiente de confirmar el correo: nombre y contraseña (ya cifrada) esperan aquí hasta que llega el código
+  `ALTER TABLE verify_codes ADD COLUMN payload TEXT NULL`
 ];
 async function init() {
   for (const s of SCHEMA) { try { await q(s); } catch (e) { if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(e.code)) throw e; } }
@@ -165,7 +167,7 @@ async function sendSms(to, code) {
 }
 
 // ---------- Pedir código
-async function requestCode(b, ip) {
+async function requestCode(b, ip, payload) {
   const via = b.via === "sms" ? "sms" : "email";
   if (!channels()[via]) throw bad(via === "sms" ? "De momento no podemos enviar SMS. Usa tu correo." : "De momento no podemos enviar correos. Usa tu móvil.");
   const dest = normDest(via, b.dest);
@@ -185,10 +187,10 @@ async function requestCode(b, ip) {
   if (+perIp.h >= 8 || perIp.d >= 25) throw new E(429, "Demasiados códigos desde esta conexión. Prueba más tarde.");
   if (via === "sms" && smsDay.n >= SMS_DAY_MAX) throw new E(429, "Ahora no podemos enviar SMS. Usa tu correo.");
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
-  const r = await q("INSERT INTO verify_codes (dest, via, code_hash, ip, expires, created_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, UTC_TIMESTAMP())", [dest, via, sha(dest + ":" + code), ip, CODE_MIN]);
+  const r = await q("INSERT INTO verify_codes (dest, via, code_hash, ip, expires, created_at, payload) VALUES (?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, UTC_TIMESTAMP(), ?)", [dest, via, sha(dest + ":" + code), ip, CODE_MIN, payload ? JSON.stringify(payload) : null]);
   try {
     if (DEV) console.log(`[DEV] código para ${dest}: ${code}`);
-    else if (via === "email") await sendMail(dest, code, !acc); else await sendSms(dest, code);
+    else if (via === "email") await sendMail(dest, code, payload ? true : !acc); else await sendSms(dest, code);
   } catch (e) {
     console.error(new Date().toISOString(), "envío de código:", e.message);
     await q("UPDATE verify_codes SET sent = 0, used = 1 WHERE id = ?", [r.insertId]);
@@ -205,6 +207,7 @@ async function verifyCode(b, ip) {
   if (code.length !== 6) throw bad("El código tiene 6 números");
   const c = await one("SELECT * FROM verify_codes WHERE dest = ? AND used = 0 AND expires > UTC_TIMESTAMP() ORDER BY id DESC LIMIT 1", [dest]);
   if (!c) throw bad("El código ha caducado. Pide uno nuevo.");
+  if (c.payload) throw bad("Este código es para crear tu cuenta: escríbelo en «Crear cuenta».");
   if (c.tries >= MAX_TRIES) throw new E(429, "Demasiados intentos. Pide un código nuevo.");
   const good = crypto.timingSafeEqual(Buffer.from(c.code_hash, "hex"), Buffer.from(sha(dest + ":" + code), "hex"));
   if (!good) {
@@ -269,28 +272,42 @@ function passOk(p) {
   if (/^(\d)\1+$|^12345678|^password|^contrase/i.test(p)) throw bad("Esa contraseña es muy fácil de adivinar. Prueba otra.");
   return p;
 }
+// Crear cuenta en 2 pasos: 1) datos → código al correo; 2) código → se crea la cuenta (así el correo es de verdad suyo)
 async function register(b, ip) {
-  if (b.web || !(+b.ms >= 2000)) throw bad("Inténtalo de nuevo en unos segundos");
-  const l = (quickIp.get(ip) || []).filter(t => Date.now() - t < 3600000);
-  if (l.length >= 10) throw new E(429, "Demasiadas cuentas desde esta conexión. Prueba más tarde.");
   const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
   if (name.length < 2) throw bad("Escribe tu nombre");
-  // De momento las cuentas van solo por correo (el móvil se pide en cada pedido para el repartidor)
   if (!String(b.email || "").trim()) throw bad("Escribe tu correo");
   const email = normDest("email", b.email);
   const hash = A.hash(passOk(b.pass));
-  const byMail = await one("SELECT * FROM customers WHERE email = ?", [email]);
-  if (byMail && byMail.pass) throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña.");
-  let cu = byMail;
+  const cu = await one("SELECT pass, active FROM customers WHERE email = ?", [email]);
+  if (cu && cu.pass) throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña.");
   if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada. Llámanos si necesitas ayuda.");
+  const r = await requestCode({ via: "email", dest: email, web: b.web, ms: b.ms }, ip, { name, hash });
+  return { ok: true, pendiente: true, masked: r.masked, wait: r.wait };
+}
+async function registerVerify(b) {
+  const email = normDest("email", b.email);
+  const code = String(b.code || "").replace(/\D/g, "");
+  if (code.length !== 6) throw bad("El código tiene 6 números");
+  const c = await one("SELECT * FROM verify_codes WHERE dest = ? AND used = 0 AND expires > UTC_TIMESTAMP() ORDER BY id DESC LIMIT 1", [email]);
+  if (!c || !c.payload) throw bad("El código ha caducado. Pide uno nuevo.");
+  if (c.tries >= MAX_TRIES) throw new E(429, "Demasiados intentos. Pide un código nuevo.");
+  if (!crypto.timingSafeEqual(Buffer.from(c.code_hash, "hex"), Buffer.from(sha(email + ":" + code), "hex"))) {
+    await q("UPDATE verify_codes SET tries = tries + 1 WHERE id = ?", [c.id]);
+    const left = MAX_TRIES - c.tries - 1;
+    throw bad(left > 0 ? `Código incorrecto. Te quedan ${left} intento${left > 1 ? "s" : ""}.` : "Código incorrecto. Pide uno nuevo.");
+  }
+  const used = await q("UPDATE verify_codes SET used = 1 WHERE id = ? AND used = 0", [c.id]);
+  if (!used.affectedRows) throw bad("El código ya se ha usado. Pide uno nuevo.");
+  const { name, hash } = JSON.parse(c.payload);
+  let cu = await one("SELECT * FROM customers WHERE email = ?", [email]);
+  if (cu && cu.pass) throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña.");
+  if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada.");
   const nuevo = !cu;
-  try {
-    if (cu) await q("UPDATE customers SET name = ?, pass = ?, hist_desde = UTC_TIMESTAMP(), last_login = UTC_TIMESTAMP() WHERE id = ?", [name, hash, cu.id]);
-    else { const r = await q("INSERT INTO customers (email, name, pass, created_at, last_login) VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())", [email, name, hash]); cu = { id: r.insertId }; }
-  } catch (e) { if (e.code === "ER_DUP_ENTRY") throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña."); throw e; }
+  if (cu) await q("UPDATE customers SET name = ?, pass = ?, hist_desde = NULL, last_login = UTC_TIMESTAMP() WHERE id = ?", [name, hash, cu.id]);
+  else { try { const r = await q("INSERT INTO customers (email, name, pass, created_at, last_login) VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())", [email, name, hash]); cu = { id: r.insertId }; } catch (e) { if (e.code === "ER_DUP_ENTRY") throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña."); throw e; } }
   cu = await one("SELECT * FROM customers WHERE id = ?", [cu.id]);
-  l.push(Date.now()); quickIp.set(ip, l);
-  return { token: await newSession(cu.id, 2), cliente: pub(cu), nuevo, id: cu.id };
+  return { token: await newSession(cu.id, 1), cliente: pub(cu), nuevo, id: cu.id };
 }
 async function login(b) {
   const u = String(b.user || "").trim();
@@ -319,4 +336,4 @@ async function fromToken(token) {
 }
 async function logout(token) { if (token && /^[a-f0-9]{64}$/.test(token)) await q("DELETE FROM customer_sessions WHERE token_hash = ?", [sha(token)]); }
 
-module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub, normDest, register, login, setPassword };
+module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub, normDest, register, registerVerify, login, setPassword };

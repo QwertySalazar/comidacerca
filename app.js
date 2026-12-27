@@ -449,7 +449,7 @@
   // Acceso con contraseña: «Entrar» (correo + contraseña; el móvil aún no se usa para entrar) o «Crear cuenta». El código por correo queda para recuperar la contraseña.
   function openLogin(why, after, mode) {
     if (!CUENTA) return toast("👤 Pronto podrás crear tu cuenta");
-    LG.after = after || null; LG.shown = Date.now(); LG.forgot = false; LG.pending = null; LG.why = why || "";
+    LG.after = after || null; LG.shown = Date.now(); LG.forgot = false; LG.pending = null; LG.reg = null; LG.why = why || "";
     const f = $("#coForm"), me = load("cc_me", {});
     if (!$("#lgRName").value) $("#lgRName").value = (f && f.nombre.value.trim()) || me.nombre || "";
     const em = (S.cli && S.cli.email) || me.email || "";
@@ -485,15 +485,26 @@
     const txt = b.textContent; b.disabled = true; b.textContent = c ? "Creando tu cuenta…" : "Entrando…";
     try {
       if (c) { const wt = 2100 - (Date.now() - LG.shown); if (wt > 0) await new Promise(r => setTimeout(r, wt)); } // freno anti-bots del servidor
-      const r = c ? await api("POST", "/public/account/register", { name: $("#lgRName").value.trim(), email: $("#lgREmail").value.trim(), pass, web: $("#lgPwWeb").value, ms: Date.now() - LG.shown, ref: REF_IN ? REF_IN.code : "" })
-        : await api("POST", "/public/account/login", { user: $("#lgUser").value.trim(), pass });
-      LG.nuevo = !!r.nuevo; $("#lgPass").value = ""; loggedIn(r);
+      if (c) {
+        // Paso 1 de crear cuenta: mandamos el código al correo; la cuenta se crea al escribirlo
+        const reg = { name: $("#lgRName").value.trim(), email: $("#lgREmail").value.trim(), pass };
+        const r = await api("POST", "/public/account/register", { ...reg, web: $("#lgPwWeb").value, ms: Date.now() - LG.shown });
+        LG.reg = reg; LG.nuevo = false; showRegCode(r);
+      } else {
+        const r = await api("POST", "/public/account/login", { user: $("#lgUser").value.trim(), pass });
+        LG.nuevo = false; $("#lgPass").value = ""; loggedIn(r);
+      }
     } catch (e) {
       if (e.status === 409 && c) { $("#lgUser").value = $("#lgREmail").value.trim(); setMode("entrar"); no(e.message, $("#lgPass")); }
       else if (e.status === 409) { $("#lgREmail").value = $("#lgUser").value.trim(); setMode("crear"); no(e.message); }
       else no(e.message);
     }
     b.disabled = false; if (b.textContent.endsWith("…")) b.textContent = txt;
+  }
+  function showRegCode(r) {
+    $("#lgPw").hidden = true; $("#lgStep1").hidden = true; $("#lgStep2").hidden = false; $("#lgName").hidden = true;
+    $("#lgTo").textContent = r.masked; $("#lgMsg2").className = "addr-msg"; $("#lgMsg2").textContent = "Revisa también la carpeta de spam.";
+    $("#lgCode").value = ""; setTimeout(() => $("#lgCode").focus(), 100); againTimer(r.wait || 60);
   }
   // ¿Olvidaste tu contraseña? → código al correo → nueva contraseña
   function openForgot() {
@@ -523,6 +534,12 @@
       if (LG.via === "sms" ? LG.dest.replace(/\D/g, "").length < 9 : !/^\S+@\S+\.\S+$/.test(LG.dest)) { msg.className = "addr-msg no"; msg.textContent = LG.via === "sms" ? "Escribe tu móvil (9 números)." : "Escribe un correo válido."; return; }
     }
     if (CUENTA.rapido && !again && !LG.forgot) return quickLogin(msg, btn);
+    if (again && LG.reg) {
+      btn.disabled = true;
+      try { const r = await api("POST", "/public/account/register", { ...LG.reg, web: "", ms: 99999 }); againTimer(r.wait || 60); msg.className = "addr-msg ok"; msg.textContent = "✅ Código reenviado"; }
+      catch (e) { msg.className = "addr-msg no"; msg.textContent = e.message; btn.disabled = false; }
+      return;
+    }
     btn.disabled = true; const txt = btn.textContent; btn.textContent = "Enviando…";
     try {
       const r = await api("POST", "/public/account/code", { via: LG.via, dest: LG.dest, web: $("#lgWeb").value, ms: Date.now() - LG.shown });
@@ -540,8 +557,13 @@
     if (LG.nuevo && name.length < 2) { m.textContent = "Escribe tu nombre."; $("#lgName").focus(); return; }
     const b = $("#lgOk"); b.disabled = true; b.textContent = "Comprobando…";
     try {
-      const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name, ref: REF_IN ? REF_IN.code : "" });
-      loggedIn(r);
+      if (LG.reg) {
+        const r = await api("POST", "/public/account/register/verify", { email: LG.reg.email, code, ref: REF_IN ? REF_IN.code : "" });
+        LG.reg = null; LG.nuevo = !!r.nuevo; $("#lgPass").value = ""; loggedIn(r);
+      } else {
+        const r = await api("POST", "/public/account/verify", { via: LG.via, dest: LG.dest, code, name, ref: REF_IN ? REF_IN.code : "" });
+        loggedIn(r);
+      }
     } catch (e) { m.textContent = e.message; }
     b.disabled = false; b.textContent = "Entrar";
   }
@@ -1276,7 +1298,7 @@
   $("#lgStep1").onsubmit = e => { e.preventDefault(); sendCode(false); };
   $("#lgStep2").onsubmit = e => { e.preventDefault(); checkCode(); };
   $("#lgAgain").onclick = () => sendCode(true);
-  $("#lgBack").onclick = () => { clearInterval(LG.timer); $("#lgStep2").hidden = true; $("#lgStep1").hidden = false; $("#lgSend").disabled = false; $("#lgDest").focus(); };
+  $("#lgBack").onclick = () => { clearInterval(LG.timer); $("#lgStep2").hidden = true; if (LG.reg) { LG.reg = null; $("#lgPw").hidden = false; setMode("crear"); return; } $("#lgStep1").hidden = false; $("#lgSend").disabled = false; $("#lgDest").focus(); };
   $("#lgCode").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); if (e.target.value.length === 6 && (!LG.nuevo || $("#lgName").value.trim().length >= 2)) checkCode(); });
   $("#addrForm").onsubmit = e => {
     e.preventDefault(); const cp = $("#addrCp").value.trim(), m = $("#addrMsg");

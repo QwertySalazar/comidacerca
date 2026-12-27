@@ -484,7 +484,13 @@ async function route(req, res) {
     const b = await body(); return send(res, 200, await withRef(await C.quick(b, ipOf(req)), b.ref));
   }
   // Cuenta con contraseña: crear (al pedir), entrar y cambiarla
-  if (p === "/public/account/register" && M === "POST") { const b = await body(); return send(res, 200, await withRef(await C.register(b, ipOf(req)), b.ref)); }
+  if (p === "/public/account/register" && M === "POST") return send(res, 200, await C.register(await body(), ipOf(req)));
+  if (p === "/public/account/register/verify" && M === "POST") {
+    const ip = ipOf(req), key = "cli|" + ip; if (A.tooMany(key)) throw new E(429, "Demasiados intentos. Espera 15 minutos.");
+    const b = await body(); let r;
+    try { r = await C.registerVerify(b); A.ok(key); } catch (e) { if (e.code === 400) A.fail(key); throw e; }
+    return send(res, 200, await withRef(r, b.ref));
+  }
   if (p === "/public/account/login" && M === "POST") {
     const b = await body(), ip = ipOf(req), kIp = "clip|" + ip, kU = "cliu|" + String(b.user || "").replace(/\s/g, "").toLowerCase().slice(-40);
     if (A.tooMany(kIp) || A.tooMany(kU)) throw new E(429, "Demasiados intentos. Espera 15 minutos o entra con un código.");

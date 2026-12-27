@@ -286,15 +286,40 @@
     $("#orders").onchange = async e => { const s = e.target.closest("[data-rider]"); if (!s) return; try { await api("POST", `/admin/orders/${s.dataset.rider}/assign`, { rider_id: s.value || null }); toast("Repartidor asignado"); await loadOrders(); } catch (er) { fail(er); } };
     await loadOrders();
   };
-  function printTicket(o) {
+  // Ticket de 80 mm con la marca ComidaCerca (va en la bolsa: el cliente ve de dónde viene su pedido)
+  const TICKET_WEB = "qwertyresto.xyz/comidacerca";
+  let logoSvg = null;
+  async function ticketLogo() {
+    if (logoSvg !== null) return logoSvg;
+    try { const r = await fetch("../marca/logo-negro.svg"); logoSvg = r.ok ? (await r.text()).replace(/<svg /, '<svg class="logo" ') : ""; } catch (e) { logoSvg = ""; }
+    return logoSvg;
+  }
+  ticketLogo();
+  async function printTicket(o) {
     if (!o) return;
-    const w = window.open("", "_blank", "width=380,height=640"); if (!w) return toast("Permite las ventanas emergentes para imprimir", true);
-    w.document.write(`<html><head><title>${o.code}</title><style>body{font:14px monospace;margin:12px;width:280px}h1{font-size:20px;margin:0}hr{border:0;border-top:1px dashed #000}td{vertical-align:top}.r{text-align:right}small{color:#444}</style></head><body>
-      <h1>${o.code}</h1><div>${dmy(o.created_at)} · ${esc(o.kname || "")}</div><div>${o.when_txt === "ya" ? "LO ANTES POSIBLE" : "PARA LAS " + esc(o.when_txt)}</div><hr>
-      <b>${esc(o.customer)}</b><br>${esc(o.phone)}<br>${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""}<br>${esc(o.cp)} ${esc(o.muni)}${o.notes ? "<br><b>Nota:</b> " + esc(o.notes) : ""}<hr>
-      <table width="100%">${o.items.map(l => `<tr><td>${l.q}×</td><td>${esc(l.n)}${l.opts && l.opts.length ? "<br><small>" + l.opts.map(x => esc(x.n)).join(", ") + "</small>" : ""}${l.note ? "<br><small>* " + esc(l.note) + "</small>" : ""}</td><td class="r">${eur(l.t)}</td></tr>`).join("")}</table><hr>
-      <table width="100%"><tr><td>Productos</td><td class="r">${eur(o.subtotal)}</td></tr><tr><td>Envío</td><td class="r">${eur(o.delivery)}</td></tr><tr><td>Gestión</td><td class="r">${eur(o.service)}</td></tr>${+o.discount ? `<tr><td>Descuento</td><td class="r">-${eur(o.discount)}</td></tr>` : ""}${+o.tip ? `<tr><td>Propina</td><td class="r">${eur(o.tip)}</td></tr>` : ""}<tr><td><b>TOTAL</b></td><td class="r"><b>${eur(o.total)}</b></td></tr></table>
-      <div>Pago: ${esc(o.pay_label)}${o.change_for ? " · paga con " + esc(o.change_for) : ""}</div><script>window.print()<\/script></body></html>`);
+    const w = window.open("", "_blank", "width=380,height=700"); if (!w) return toast("Permite las ventanas emergentes para imprimir", true);
+    const logo = await ticketLogo();
+    const brands = [...new Set((o.items || []).map(l => l.brand).filter(Boolean))];
+    w.document.write(`<html><head><title>ComidaCerca ${o.code}</title><style>
+      @page{margin:0}body{font:13px/1.35 Arial,Helvetica,sans-serif;color:#000;background:#fff;margin:8px auto;width:72mm}
+      .c{text-align:center}.logo{display:block;width:62mm;height:auto;margin:4px auto 2px}.tag{font-size:11px;letter-spacing:.5px;text-transform:uppercase}
+      .code{font:900 34px/1 Arial,sans-serif;margin:6px 0 2px}.box{border:2px solid #000;border-radius:6px;padding:4px 6px;margin:6px 0}
+      .inv{background:#000;color:#fff;font-weight:900;padding:3px 6px;text-align:center;letter-spacing:1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      hr{border:0;border-top:1px dashed #000;margin:7px 0}table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}.r{text-align:right;white-space:nowrap}
+      .q{font-weight:900;width:26px}small{font-size:11px}.tot td{font-size:17px;font-weight:900;padding-top:3px}.big{font-size:15px;font-weight:700}
+    </style></head><body>
+      <div class="c">${logo || '<div class="code">ComidaCerca</div>'}<div class="tag">Pedido online · ${esc(TICKET_WEB)}</div></div>
+      <div class="inv" style="margin-top:6px">PEDIDO COMIDACERCA</div>
+      <div class="c"><div class="code">${esc(o.code)}</div><div>${dmy(o.created_at)}${o.kname ? " · " + esc(o.kname) : ""}</div>
+      ${brands.length ? `<div class="big">${brands.map(esc).join(" + ")}</div>` : ""}</div>
+      <div class="box c big">${o.when_txt === "ya" ? "⚡ LO ANTES POSIBLE" : "🕒 PARA LAS " + esc(o.when_txt)}</div>
+      <div class="big">${esc(o.customer)}</div><div>${esc(o.phone)}</div><div>${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""}</div><div>${esc(o.cp)} ${esc(o.muni)}</div>
+      ${o.notes ? `<div class="box"><b>Nota del cliente:</b> ${esc(o.notes)}</div>` : ""}<hr>
+      <table>${(o.items || []).map(l => `<tr><td class="q">${l.q}×</td><td><b>${esc(l.n)}</b>${l.opts && l.opts.length ? "<br><small>" + l.opts.map(x => esc(x.n)).join(", ") + "</small>" : ""}${l.note ? "<br><small>* " + esc(l.note) + "</small>" : ""}</td><td class="r">${eur(l.t)}</td></tr>`).join("")}</table><hr>
+      <table><tr><td>Productos</td><td class="r">${eur(o.subtotal)}</td></tr><tr><td>Envío</td><td class="r">${+o.delivery ? eur(o.delivery) : "Gratis"}</td></tr><tr><td>Gastos de gestión</td><td class="r">${eur(o.service)}</td></tr>${+o.discount ? `<tr><td>Descuento${o.coupon ? " (" + esc(o.coupon) + ")" : ""}</td><td class="r">-${eur(o.discount)}</td></tr>` : ""}${+o.tip ? `<tr><td>Propina</td><td class="r">${eur(o.tip)}</td></tr>` : ""}<tr class="tot"><td>TOTAL</td><td class="r">${eur(o.total)}</td></tr></table>
+      <div class="inv" style="margin-top:6px">COBRAR AL ENTREGAR · ${esc(String(o.pay_label || "").toUpperCase())}</div>${o.change_for ? `<div class="c big">Paga con ${esc(o.change_for)} €</div>` : ""}
+      <hr><div class="c"><b>¡Gracias por pedir en ComidaCerca!</b><br>Tu comida favorita, cerca de ti.<br>Vuelve a pedir en <b>${esc(TICKET_WEB)}</b></div>
+      <script>window.onload=function(){setTimeout(function(){window.print()},150)}<\/script></body></html>`);
     w.document.close();
   }
   // Aviso de pedidos nuevos (sonido + contador)

@@ -421,12 +421,12 @@ async function saveUser(me, id, b) {
 // ---------- Marketing (textos e imágenes para perfiles: Spaceship, Google, redes). Se guarda en settings.marketing
 const MK_TXT = [
   ["eslogan", "Frase corta (eslogan)", 120, "Comida a domicilio cerca de ti"],
-  ["corta", "Descripción corta", 300, "Hamburguesas, pizza, tacos, pollo y bebidas a domicilio en Madrid. Abierto todos los días de 12:00 a 06:00. Pagas al recibir."],
-  ["larga", "Descripción larga", 3000, "ComidaCerca es comida a domicilio rápida y de verdad cerca de ti. Pide online en comidacerca.com tus hamburguesas, pizzas, tacos, pollo crujiente, postres y bebidas de nuestras cocinas en Madrid (Fuencarral, zona norte y Alcorcón) y el Corredor del Henares.\n\n- Abierto todos los días de 12:00 del mediodía a 06:00 de la madrugada.\n- Pagas al recibir: en efectivo, con tarjeta (datáfono) o Bizum.\n- Sigue tu pedido en tiempo real, de la cocina a tu puerta.\n- Envío gratis en pedidos desde 25 €.\n\n¿Hambre a deshoras? Estamos abiertos hasta las 6 de la mañana."],
-  ["horario", "Horario", 300, "Lunes a domingo: 12:00 – 06:00 (del día siguiente).\nSi el formulario no deja pasar de medianoche: 12:00 – 23:59 y otro tramo de 00:00 – 06:00."],
+  ["corta", "Descripción corta", 300, "Hamburguesas, pizza, tacos, pollo y bebidas a domicilio en Madrid. Abierto todos los días de 1 pm a 5 am (13:00 a 05:00). Pagas al recibir."],
+  ["larga", "Descripción larga", 3000, "ComidaCerca es comida a domicilio rápida y de verdad cerca de ti. Pide online en comidacerca.com tus hamburguesas, pizzas, tacos, pollo crujiente, postres y bebidas de nuestras cocinas en Madrid (Fuencarral, zona norte y Alcorcón) y el Corredor del Henares.\n\n- Abierto todos los días de 1 pm a 5 am (13:00 a 05:00 del día siguiente).\n- Pagas al recibir: en efectivo, con tarjeta (datáfono) o Bizum.\n- Sigue tu pedido en tiempo real, de la cocina a tu puerta.\n- Envío gratis en pedidos desde 25 €.\n\n¿Hambre a deshoras? Estamos abiertos hasta las 5 de la mañana."],
+  ["horario", "Horario", 300, "Lunes a domingo: 1 pm a 5 am (13:00 – 05:00 del día siguiente).\nSi el formulario no deja pasar de medianoche: 13:00 – 23:59 y otro tramo de 00:00 – 05:00."],
   ["categoria", "Categorías", 300, "Principal: Comida a domicilio / Delivery de comida\nOtras: Hamburguesería, Pizzería, Restaurante de comida rápida"],
   ["web", "Web", 200, "https://comidacerca.com"],
-  ["palabras", "Palabras clave", 1000, "comida a domicilio Madrid, delivery Madrid, comida a domicilio de madrugada, hamburguesas a domicilio, pizza a domicilio, comida 24 horas Madrid, delivery Alcalá de Henares, comida a domicilio Alcorcón"],
+  ["palabras", "Palabras clave", 1000, "comida a domicilio Madrid, delivery Madrid, comida a domicilio de madrugada, hamburguesas a domicilio, pizza a domicilio, comida de madrugada Madrid, delivery Alcalá de Henares, comida a domicilio Alcorcón"],
   ["notas", "Notas internas", 3000, ""]
 ];
 const MK_IMG = [

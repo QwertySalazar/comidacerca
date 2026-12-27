@@ -660,12 +660,12 @@
   // ----- Marketing: textos e imágenes para perfiles (Spaceship, Google, redes)
   VIEWS.marketing = async () => {
     const d = await api("GET", "/admin/marketing"); let imgs = d.imgs.map(x => ({ ...x }));
-    const abs = u => new URL(src(u), location.href).href;
+    const msrc = u => src(u) + (/^marca\//.test(u) ? "?v=2" : ""); // ?v: que el navegador no muestre la versión vieja
     const paint = () => {
       $("#view").innerHTML = `<p class="help" style="margin:0 0 14px">Todo lo que necesitas para el perfil de marketing. Edita, pulsa <b>Guardar</b> y usa <b>Copiar</b> o <b>Descargar</b> para pegarlo donde te lo pidan.</p>
-      <div class="card"><h2>🖼️ Logo y portadas</h2><div class="mkimgs">${imgs.map((m, i) => `<div class="mki"><a href="${esc(src(m.url))}" target="_blank" class="mkpv" style="background-image:url('${esc(src(m.url))}')"></a>
+      <div class="card"><h2>🖼️ Logo y portadas</h2><div class="mkimgs">${imgs.map((m, i) => `<div class="mki"><a href="${esc(msrc(m.url))}" target="_blank" class="mkpv" style="background-image:url('${esc(msrc(m.url))}')"></a>
         <b>${esc(m.n)}</b><small class="muted">${esc(m.d || "")}</small>
-        <div class="row" style="flex-wrap:wrap;gap:6px"><a class="btn sm" href="${esc(src(m.url))}" download>⬇️ Descargar</a><label class="btn ghost sm" style="cursor:pointer">🔁 Cambiar<input type="file" accept="image/png,image/jpeg,image/webp" data-up="${i}" hidden></label>${m.def && m.def !== m.url ? `<button class="btn ghost sm" data-def="${i}">↩️ Original</button>` : ""}</div></div>`).join("")}</div></div>
+        <div class="row" style="flex-wrap:wrap;gap:6px"><a class="btn sm" href="${esc(msrc(m.url))}" download>⬇️ Descargar</a><label class="btn ghost sm" style="cursor:pointer">🔁 Cambiar<input type="file" accept="image/png,image/jpeg,image/webp" data-up="${i}" hidden></label>${m.def && m.def !== m.url ? `<button class="btn ghost sm" data-def="${i}">↩️ Original</button>` : ""}</div></div>`).join("")}</div></div>
       <form id="mkF" class="card" style="margin-top:16px"><h2>✍️ Textos</h2><div class="mb" style="padding:0">${d.labels.map(l => `<label><span style="display:flex;justify-content:space-between;align-items:center;gap:8px">${esc(l.n)}<button type="button" class="btn ghost sm" data-copy="${l.k}">📋 Copiar</button></span><textarea name="${l.k}" rows="${l.max > 400 ? 7 : l.max > 150 ? 4 : 1}" maxlength="${l.max}">${esc(d.textos[l.k])}</textarea></label>`).join("")}
         <div><button class="btn">Guardar</button> <span class="err" id="mkErr"></span></div></div></form>`;
       $$("[data-copy]").forEach(b => (b.onclick = async () => { const v = $(`#mkF [name=${b.dataset.copy}]`).value; try { await navigator.clipboard.writeText(v); } catch (e) { const t = $(`#mkF [name=${b.dataset.copy}]`); t.select(); document.execCommand("copy"); } toast("📋 Copiado"); }));

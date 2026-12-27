@@ -69,7 +69,10 @@
   S.cart = S.cart.filter(l => DISH[l.did]);
   if (S.coupon && !CUPONES[S.coupon]) S.coupon = null; // en la tienda real el cupón se vuelve a comprobar
   const ZALL = Object.assign({}, ...Object.values(ZONAS)), CIUDAD = Object.keys(ZONAS)[0] || "";
-  const zonaDe = cp => { for (const c in ZONAS) if (ZONAS[c][cp]) { const [muni, lat, lon] = ZONAS[c][cp]; return { ciudad: c, muni, lat, lon }; } return null; };
+  const zonaDe = cp => { for (const c in ZONAS) if (ZONAS[c][cp]) { const [muni, lat, lon, envio] = ZONAS[c][cp]; return { ciudad: c, muni, lat, lon, envio: envio == null ? null : envio }; } return null; };
+  // Envío: el precio del código postal elegido si lo tiene; si no, el de la marca
+  const envioCp = () => { const z = S.addr && zonaDe(S.addr.cp); return z && z.envio != null ? z.envio : null; };
+  const envioDe = r => { const e = envioCp(); return e != null ? e : r.envio; };
   const cocinaDe = a => a && COCINAS.length ? COCINAS.map(k => ({ ...k, d: km(a, k) })).sort((x, y) => x.d - y.d)[0] : null;
   const etaDe = r => { const k = cocinaDe(S.addr); const extra = k ? Math.min(12, Math.round(k.d * 1.6)) : 0; return [r.tiempo[0] + extra, r.tiempo[1] + extra]; };
 
@@ -101,7 +104,7 @@
     const sub = S.cart.reduce((a, l) => a + lineUnit(l) * l.qty, 0);
     const seg = segundaDesc();
     const rs = [...new Set(S.cart.map(l => DISH[l.did].r.id))].map(R);
-    const envioBase = rs.length ? Math.max(...rs.map(r => r.envio)) : 0;
+    const envioBase = rs.length ? (envioCp() ?? Math.max(...rs.map(r => r.envio))) : 0;
     const envio = ENVIO.gratisDesde && sub >= ENVIO.gratisDesde ? 0 : envioBase;
     const minimo = rs.length ? Math.max(...rs.map(r => r.minimo)) : 0;
     let desc = 0;
@@ -210,13 +213,13 @@
     const [a, b] = etaDe(r);
     return `<a class="rc fade-in" href="#/r/${r.id}">
       <div class="rc-img"><img src="${img(r.cover)}" alt="${esc(r.nombre)}" loading="lazy">
-        ${r.promo ? `<span class="badge${r.envio === 0 ? " green" : ""}">${esc(r.promo)}</span>` : ""}
+        ${r.promo ? `<span class="badge${envioDe(r) === 0 ? " green" : ""}">${esc(r.promo)}</span>` : ""}
         <button class="fav${S.favs.has(r.id) ? " on" : ""}" data-act="fav" data-r="${r.id}" aria-label="Guardar en favoritos">${S.favs.has(r.id) ? "♥" : "♡"}</button>
         <span class="eta">${a}-${b} min</span></div>
       <div class="rc-info"><span class="mono" style="background:${esc(r.color)}">${mono(r)}</span><div>
         <h3>${esc(r.nombre)}</h3>
         <p>${stars(r)}<span class="dot"></span>${esc((r.tipo || "").split(" · ")[0])}</p>
-        <p>${r.envio === 0 ? '<span class="free">Envío gratis</span>' : `Envío ${eur(r.envio)}`}<span class="dot"></span>Mín. ${eur(r.minimo)}</p>
+        <p>${envioDe(r) === 0 ? '<span class="free">Envío gratis</span>' : `Envío ${eur(envioDe(r))}`}<span class="dot"></span>Mín. ${eur(r.minimo)}</p>
       </div></div></a>`;
   }
   function dishCard(r, d) {
@@ -230,11 +233,11 @@
     if (S.f.chips.has("rapido")) L = L.filter(r => etaDe(r)[1] <= 30);
     if (S.f.chips.has("top")) L = L.filter(r => r.rating >= 4.7);
     if (S.f.chips.has("ofertas")) L = L.filter(r => r.promo);
-    if (S.f.chips.has("gratis")) L = L.filter(r => r.envio === 0);
+    if (S.f.chips.has("gratis")) L = L.filter(r => envioDe(r) === 0);
     if (S.f.chips.has("fav")) L = L.filter(r => S.favs.has(r.id));
     if (S.f.sort === "rapido") L.sort((a, b) => etaDe(a)[0] - etaDe(b)[0]);
     else if (S.f.sort === "valor") L.sort((a, b) => b.rating - a.rating);
-    else if (S.f.sort === "envio") L.sort((a, b) => a.envio - b.envio);
+    else if (S.f.sort === "envio") L.sort((a, b) => envioDe(a) - envioDe(b));
     else L.sort((a, b) => (b.destacado ? 1 : 0) - (a.destacado ? 1 : 0));
     return L;
   }
@@ -367,7 +370,7 @@
     <div class="wrap r-layout"><div>
       <div class="r-head"><div class="r-head-top"><span class="mono" style="background:${esc(r.color)}">${mono(r)}</span><div><h1>${esc(r.nombre)}</h1>
         <div class="r-meta">${stars(r)}<span class="dot"></span>${esc(r.tipo)}<span class="dot"></span>${SET.abierto === false ? '<span style="color:var(--r);font-weight:700">Cerrado ahora</span>' : '<span style="color:var(--ok);font-weight:700">Abierto</span>'}${SET.horario ? "&nbsp;· " + esc(SET.horario) : ""}</div></div></div>
-        <div class="r-pills"><div class="r-pill"><b>${a}-${b} min</b>Entrega</div><div class="r-pill"><b>${r.envio === 0 ? "Gratis" : eur(r.envio)}</b>Envío</div><div class="r-pill"><b>${eur(r.minimo)}</b>Pedido mínimo</div><div class="r-pill"><b>${S.addr && cocinaDe(S.addr) ? esc(cocinaDe(S.addr).n.replace("Cocina ", "")) : "La más cercana"}</b>Cocina</div></div>
+        <div class="r-pills"><div class="r-pill"><b>${a}-${b} min</b>Entrega</div><div class="r-pill"><b>${envioDe(r) === 0 ? "Gratis" : eur(envioDe(r))}</b>Envío</div><div class="r-pill"><b>${eur(r.minimo)}</b>Pedido mínimo</div><div class="r-pill"><b>${S.addr && cocinaDe(S.addr) ? esc(cocinaDe(S.addr).n.replace("Cocina ", "")) : "La más cercana"}</b>Cocina</div></div>
         ${r.promo ? `<div class="r-promo">🏷️ ${esc(r.promo)}</div>` : ""}
       </div>
       <div class="r-search"><span>🔍</span><input id="rq" type="search" placeholder="Buscar en ${esc(r.nombre)}" aria-label="Buscar en la carta"></div>

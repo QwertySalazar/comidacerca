@@ -140,12 +140,12 @@ async function catalog() {
     q("SELECT id, name, image FROM categories WHERE active = 1 ORDER BY sort, id"),
     q("SELECT title, subtitle, image, brand_id, color FROM promos WHERE active = 1 ORDER BY sort, id"),
     q("SELECT id, name, lat, lon FROM kitchens WHERE active = 1"),
-    q("SELECT cp, muni, lat, lon FROM zones WHERE active = 1 AND kitchen_id IS NOT NULL ORDER BY cp"),
+    q("SELECT cp, muni, lat, lon, envio FROM zones WHERE active = 1 AND kitchen_id IS NOT NULL ORDER BY cp"),
     q("SELECT items, rating FROM orders WHERE rating IS NOT NULL ORDER BY id DESC LIMIT 2000")
   ]);
   const rate = {};
   ratings.forEach(o => { const seen = new Set(parseItems(o).map(i => i.bid)); seen.forEach(b => { (rate[b] = rate[b] || { s: 0, n: 0 }); rate[b].s += o.rating; rate[b].n++; }); });
-  const Z = {}; zones.forEach(z => (Z[z.cp] = [z.muni, z.lat, z.lon]));
+  const Z = {}; zones.forEach(z => (Z[z.cp] = z.envio == null ? [z.muni, z.lat, z.lon] : [z.muni, z.lat, z.lon, +z.envio]));
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
     settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
@@ -224,7 +224,7 @@ async function createOrder(b, ip, cli) {
   const minimo = Math.max(...brandsIn.map(x => +x.minimo));
   if (sub < minimo) throw bad(`El pedido mínimo es ${minimo.toFixed(2).replace(".", ",")} €`);
   const envioGratis = +s.envio_gratis || 0;
-  const delivery = envioGratis && sub >= envioGratis ? 0 : Math.max(...brandsIn.map(x => +x.envio));
+  const delivery = envioGratis && sub >= envioGratis ? 0 : zone.envio != null ? +zone.envio : Math.max(...brandsIn.map(x => +x.envio)); // precio del CP si lo tiene
   const service = +s.servicio || 0;
   const cup = b.cupon ? await couponCheck(b.cupon, sub, cli) : null;
   const discount = r2((cup ? cup.desc : 0) + segundaDesc(lines, D, s.segunda_pct));
@@ -592,7 +592,7 @@ async function route(req, res) {
       return send(res, 200, { n });
     }
     const cp = String(seg[2] || "").slice(0, 10);
-    if (M === "PUT") { const b = await body(); await q("UPDATE zones SET muni = ?, kitchen_id = ?, active = ?, lat = ?, lon = ? WHERE cp = ?", [str(b.muni, 120, false, "Municipio"), b.kitchen_id ? parseInt(b.kitchen_id) : null, bool(b.active ?? 1), num(b.lat, "Latitud", { nullable: true }), num(b.lon, "Longitud", { nullable: true }), cp]); return send(res, 200, { ok: true }); }
+    if (M === "PUT") { const b = await body(); await q("UPDATE zones SET muni = ?, kitchen_id = ?, active = ?, lat = ?, lon = ?" + (b.envio !== undefined ? ", envio = ?" : "") + " WHERE cp = ?", [str(b.muni, 120, false, "Municipio"), b.kitchen_id ? parseInt(b.kitchen_id) : null, bool(b.active ?? 1), num(b.lat, "Latitud", { nullable: true }), num(b.lon, "Longitud", { nullable: true }), ...(b.envio !== undefined ? [num(b.envio, "Envío", { min: 0, max: 99, nullable: true })] : []), cp]); return send(res, 200, { ok: true }); }
     if (M === "DELETE") { await q("DELETE FROM zones WHERE cp = ?", [cp]); return send(res, 200, { ok: true }); }
   }
   // Usuarios

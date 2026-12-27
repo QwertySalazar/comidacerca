@@ -72,6 +72,7 @@
     { id: "zonas", i: "📍", n: "Zonas de reparto", ok: () => can("cocinas") },
     { sep: true },
     { id: "usuarios", i: "👥", n: "Usuarios y permisos", ok: () => can("usuarios") },
+    { id: "marketing", i: "📣", n: "Marketing", ok: () => can("ajustes") },
     { id: "ajustes", i: "⚙️", n: "Ajustes", ok: () => can("ajustes") },
     { id: "cuenta", i: "👤", n: "Mi cuenta", ok: () => true }
   ];
@@ -654,6 +655,37 @@
       try { await api("PUT", "/admin/settings", v); $("#sErr").textContent = ""; toast("✅ Ajustes guardados"); } catch (er) { $("#sErr").textContent = er.message; }
     };
     if ($("#demoB")) $("#demoB").onclick = async () => { if (!(await confirmBox("Se crearán cocinas, zonas, marcas, platos, ofertas y cupones de ejemplo.", "Cargar ejemplo"))) return; try { const r = await api("POST", "/admin/demo"); await refreshMeta(); toast(`✅ Cargado: ${r.brands} marcas, ${r.kitchens} cocinas, ${r.zones} CP`); location.hash = "#/"; } catch (er) { fail(er); } };
+  };
+
+  // ----- Marketing: textos e imágenes para perfiles (Spaceship, Google, redes)
+  VIEWS.marketing = async () => {
+    const d = await api("GET", "/admin/marketing"); let imgs = d.imgs.map(x => ({ ...x }));
+    const abs = u => new URL(src(u), location.href).href;
+    const paint = () => {
+      $("#view").innerHTML = `<p class="help" style="margin:0 0 14px">Todo lo que necesitas para el perfil de marketing. Edita, pulsa <b>Guardar</b> y usa <b>Copiar</b> o <b>Descargar</b> para pegarlo donde te lo pidan.</p>
+      <div class="card"><h2>🖼️ Logo y portadas</h2><div class="mkimgs">${imgs.map((m, i) => `<div class="mki"><a href="${esc(src(m.url))}" target="_blank" class="mkpv" style="background-image:url('${esc(src(m.url))}')"></a>
+        <b>${esc(m.n)}</b><small class="muted">${esc(m.d || "")}</small>
+        <div class="row" style="flex-wrap:wrap;gap:6px"><a class="btn sm" href="${esc(src(m.url))}" download>⬇️ Descargar</a><label class="btn ghost sm" style="cursor:pointer">🔁 Cambiar<input type="file" accept="image/png,image/jpeg,image/webp" data-up="${i}" hidden></label>${m.def && m.def !== m.url ? `<button class="btn ghost sm" data-def="${i}">↩️ Original</button>` : ""}</div></div>`).join("")}</div></div>
+      <form id="mkF" class="card" style="margin-top:16px"><h2>✍️ Textos</h2><div class="mb" style="padding:0">${d.labels.map(l => `<label><span style="display:flex;justify-content:space-between;align-items:center;gap:8px">${esc(l.n)}<button type="button" class="btn ghost sm" data-copy="${l.k}">📋 Copiar</button></span><textarea name="${l.k}" rows="${l.max > 400 ? 7 : l.max > 150 ? 4 : 1}" maxlength="${l.max}">${esc(d.textos[l.k])}</textarea></label>`).join("")}
+        <div><button class="btn">Guardar</button> <span class="err" id="mkErr"></span></div></div></form>`;
+      $$("[data-copy]").forEach(b => (b.onclick = async () => { const v = $(`#mkF [name=${b.dataset.copy}]`).value; try { await navigator.clipboard.writeText(v); } catch (e) { const t = $(`#mkF [name=${b.dataset.copy}]`); t.select(); document.execCommand("copy"); } toast("📋 Copiado"); }));
+      $$("[data-def]").forEach(b => (b.onclick = async () => { imgs[+b.dataset.def].url = imgs[+b.dataset.def].def; await save("↩️ Imagen original repuesta"); }));
+      $$("[data-up]").forEach(inp => (inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        try {
+          toast("Subiendo…");
+          // Se sube tal cual (sin perder calidad); si pesa más de 4 MB se reduce
+          const data = f.size <= 4 * 1024 * 1024 && /^image\/(png|jpeg|webp)$/.test(f.type) ? await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(f); }) : await resize(f, 2400);
+          const r = await api("POST", "/admin/upload", { data }); imgs[+inp.dataset.up].url = r.url; await save("✅ Imagen cambiada");
+        } catch (er) { fail(er); }
+      }));
+      $("#mkF").onsubmit = async e => { e.preventDefault(); await save("✅ Marketing guardado"); };
+    };
+    const save = async msg => {
+      const f = $("#mkF"), textos = {}; d.labels.forEach(l => (textos[l.k] = f[l.k].value));
+      try { const r = await api("PUT", "/admin/marketing", { textos, imgs }); d.textos = r.textos; imgs = r.imgs.map(x => ({ ...x })); paint(); toast(msg); } catch (er) { const el = $("#mkErr"); if (el) el.textContent = er.message; fail(er); }
+    };
+    paint();
   };
 
   // ----- Mi cuenta

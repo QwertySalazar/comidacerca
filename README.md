@@ -42,6 +42,7 @@ La web pide `api/public/catalog`. Si responde, usa la base de datos; si da 404 (
 - Los premios son cupones de un solo uso con `customer_id` (solo los puede usar su dueño), caducan a los 60 días y no salen en la lista de cupones del panel
 
 ## Central, cocina y repartidores (panel)
+- **📣 Marketing** (permiso ajustes): logo y portadas (`marca/marketing/`, se pueden cambiar subiendo otra imagen) y textos para perfiles (eslogan, descripciones, horario, categorías, palabras clave) con botón Copiar. Se guarda en `settings.marketing`; API `/admin/marketing`
 - **🗺️ Central y mapa** (permiso pedidos): bandeja de pedidos nuevos, mapa en vivo con cocinas, pedidos y repartidores. Sugiere la cocina más cercana y el repartidor (en turno, más cerca de la cocina y con menos pedidos); la central decide. Cambiar cocina, asignar / quitar repartidor, avanzar estado, cancelar, imprimir
 - **👩‍🍳 Pantalla de cocina** (permiso cocina, con su cocina asignada): solo ve lo que la central le manda; marca Preparando y Listo. Aviso sonoro, pantalla siempre encendida y mapa de repartidores
 - **🛵 Mi reparto** (permiso reparto, desde el móvil): empezar / terminar turno, manda su GPS cada ~10 s mientras la página está abierta, «Recibido», «Recogido, salgo» y «Entregado», navegar y llamar

@@ -184,3 +184,6 @@ table.t{width:100%;border-collapse:collapse;background:#fff;border:1px solid var
   .modal{padding:0;align-items:flex-end}
   .modal-card{border-radius:20px 20px 0 0;max-height:96vh;overflow-y:auto}
 }
+.mkimgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.mki{display:grid;gap:6px;align-content:start}.mki small{font-size:.8rem}
+.mkpv{display:block;aspect-ratio:16/10;border-radius:12px;background:var(--soft) center/contain no-repeat;border:1px solid var(--line)}

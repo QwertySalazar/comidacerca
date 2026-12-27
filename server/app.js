@@ -418,6 +418,33 @@ async function saveUser(me, id, b) {
   return r.insertId;
 }
 
+// ---------- Marketing (textos e imágenes para perfiles: Spaceship, Google, redes). Se guarda en settings.marketing
+const MK_TXT = [
+  ["eslogan", "Frase corta (eslogan)", 120, "Comida a domicilio cerca de ti"],
+  ["corta", "Descripción corta", 300, "Hamburguesas, pizza, tacos, pollo y bebidas a domicilio en Madrid. Abierto todos los días de 12:00 a 06:00. Pagas al recibir."],
+  ["larga", "Descripción larga", 3000, "ComidaCerca es comida a domicilio rápida y de verdad cerca de ti. Pide online en comidacerca.com tus hamburguesas, pizzas, tacos, pollo crujiente, postres y bebidas de nuestras cocinas en Madrid (Fuencarral, zona norte y Alcorcón) y el Corredor del Henares.\n\n- Abierto todos los días de 12:00 del mediodía a 06:00 de la madrugada.\n- Pagas al recibir: en efectivo, con tarjeta (datáfono) o Bizum.\n- Sigue tu pedido en tiempo real, de la cocina a tu puerta.\n- Envío gratis en pedidos desde 25 €.\n\n¿Hambre a deshoras? Estamos abiertos hasta las 6 de la mañana."],
+  ["horario", "Horario", 300, "Lunes a domingo: 12:00 – 06:00 (del día siguiente).\nSi el formulario no deja pasar de medianoche: 12:00 – 23:59 y otro tramo de 00:00 – 06:00."],
+  ["categoria", "Categorías", 300, "Principal: Comida a domicilio / Delivery de comida\nOtras: Hamburguesería, Pizzería, Restaurante de comida rápida"],
+  ["web", "Web", 200, "https://comidacerca.com"],
+  ["palabras", "Palabras clave", 1000, "comida a domicilio Madrid, delivery Madrid, comida a domicilio de madrugada, hamburguesas a domicilio, pizza a domicilio, comida 24 horas Madrid, delivery Alcalá de Henares, comida a domicilio Alcorcón"],
+  ["notas", "Notas internas", 3000, ""]
+];
+const MK_IMG = [
+  ["Logo cuadrado", "1080×1080 · fondo blanco · para el logo del perfil", "logo-cuadrado-1080.png"],
+  ["Icono rojo", "1080×1080 · foto de perfil en redes", "logo-perfil-rojo-1080.png"],
+  ["Icono crema", "1080×1080 · foto de perfil alternativa", "logo-perfil-crema-1080.png"],
+  ["Portada 16:9", "1920×1080 · portada principal", "portada-1920x1080.png"],
+  ["Portada pequeña", "1024×576 · si piden tamaño menor", "portada-1024x576.png"],
+  ["Portada Facebook", "1640×624", "portada-facebook-1640x624.png"],
+  ["Portada X / Twitter", "1500×500", "portada-x-1500x500.png"]
+].map(([n, d, f]) => ({ n, d, url: "marca/marketing/" + f, def: "marca/marketing/" + f }));
+async function mkGet() {
+  let s = {}; try { s = JSON.parse((await db.settings()).marketing || "{}"); } catch (e) {}
+  const t = s.textos || {}, textos = {};
+  for (const [k, , , d] of MK_TXT) textos[k] = k in t ? t[k] : d;
+  return { textos, labels: MK_TXT.map(([k, n, max]) => ({ k, n, max })), imgs: Array.isArray(s.imgs) && s.imgs.length ? s.imgs : MK_IMG };
+}
+
 async function upload(b) {
   const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ""));
   if (!m) throw bad("Imagen no válida (usa JPG, PNG o WebP)");
@@ -609,6 +636,20 @@ async function route(req, res) {
     };
     for (const k of Object.keys(val)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);
     return send(res, 200, await db.settings());
+  }
+  if (p === "/admin/marketing") {
+    need(user, "ajustes");
+    if (M === "PUT") {
+      const b = await body(), t = b.textos || {}, out = { textos: {}, imgs: [] };
+      for (const [k, , max] of MK_TXT) out.textos[k] = str(t[k], max, false, k);
+      const okImg = v => /^(uploads\/[a-z0-9_-]+\.(webp|jpg|png)|marca\/marketing\/[a-z0-9_-]+\.png)$/i.test(v);
+      for (const i of (Array.isArray(b.imgs) ? b.imgs : []).slice(0, 30)) {
+        const url = str(i && i.url, 255, true, "Imagen"); if (!okImg(url)) throw bad("Imagen no válida");
+        out.imgs.push({ n: str(i.n, 80, true, "Nombre de la imagen"), d: str(i.d, 160, false, "Descripción"), url, def: okImg(String(i.def || "")) ? i.def : "" });
+      }
+      await q("REPLACE INTO settings (k, v) VALUES ('marketing', ?)", [JSON.stringify(out)]);
+    }
+    return send(res, 200, await mkGet());
   }
   if (p === "/admin/premios") {
     need(user, "ofertas");

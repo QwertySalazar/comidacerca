@@ -8,6 +8,7 @@ const db = require("./db");
 const A = require("./auth");
 const C = require("./clientes");
 const P = require("./premios");
+const PU = require("./puente"); // puente temporal con Control Delivery
 const { q, one } = db;
 
 const BASE = (process.env.BASE_PATH || "/comidacerca/api").replace(/\/$/, "");
@@ -246,6 +247,7 @@ async function createOrder(b, ip, cli) {
     [token, kitchen.id, cli ? cli.id : null, customer, phone, address, floor, cp, zone.muni, lat, lon, geoOk, notes, when, pay, str(b.cambio, 20, false, "Cambio"), JSON.stringify(lines), sub, delivery, service, discount, tip, total, cup ? cup.code : null, etaMax, ip]);
   if (cup) await q("UPDATE coupons SET uses = uses + 1 WHERE code = ?", [cup.code]);
   recent.push(Date.now()); orderLimit.set(ip, recent);
+  PU.onCreated(r.insertId);
   return { token, code: orderCode(r.insertId), total };
 }
 async function publicOrder(token) {
@@ -256,10 +258,10 @@ async function publicOrder(token) {
   if (!o) throw new E(404, "Pedido no encontrado");
   // Solo mientras va de camino y con señal de hace menos de 3 min
   const live = o.status === "en_camino" && o.rlat != null && o.rage != null && o.rage < 180 ? { lat: o.rlat, lon: o.rlon, age: o.rage } : null;
-  return { code: orderCode(o.id), status: o.status, cancel_reason: o.cancel_reason, created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, delivered_at: o.delivered_at, cancelled_at: o.cancelled_at,
+  return PU.decorate(o.id, { code: orderCode(o.id), status: o.status, cancel_reason: o.cancel_reason, created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, delivered_at: o.delivered_at, cancelled_at: o.cancelled_at,
     kitchen: { n: o.kname || "Cocina", lat: o.klat, lon: o.klon }, dest: { lat: o.lat, lon: o.lon }, rider: o.rname ? o.rname.split(" ")[0] : null, rider_pos: live,
     lines: parseItems(o).map(l => ({ q: l.q, n: l.n, t: l.t, did: l.did, opts: l.opts, note: l.note })), total: +o.total, pago: PAYS[o.pay_method] || o.pay_method,
-    dir: o.address + (o.floor ? ", " + o.floor : ""), cp: o.cp, muni: o.muni, eta_max: o.eta_max, rating: o.rating, now: new Date().toISOString().slice(0, 19).replace("T", " ") };
+    dir: o.address + (o.floor ? ", " + o.floor : ""), cp: o.cp, muni: o.muni, eta_max: o.eta_max, rating: o.rating, now: new Date().toISOString().slice(0, 19).replace("T", " ") });
 }
 
 // Cuenta nueva con código de invitación: regalo para el amigo. No se manda el id interno.
@@ -268,6 +270,9 @@ async function withRef(r, ref) {
   delete r.id; return r;
 }
 
+// Repartidor de Control Delivery que lleva un pedido enlazado por el puente
+const cdRider = id => { const n = PU.riderOf(id); return n ? n + " (Control Delivery)" : null; };
+
 // ---------- Panel
 function need(user, perm) { if (!user) throw new E(401, "Inicia sesión"); if (perm && !A.permsOf(user).includes(perm)) throw new E(403, "No tienes permiso para esto"); }
 const has = (u, p) => A.permsOf(u).includes(p);
@@ -275,6 +280,7 @@ const has = (u, p) => A.permsOf(u).includes(p);
 async function listOrders(user, qs) {
   const isMgr = has(user, "pedidos"), isRider = has(user, "reparto"), isKitchen = has(user, "cocina");
   if (!isMgr && !isRider && !isKitchen) throw new E(403, "No tienes permiso para ver pedidos");
+  await PU.syncSoon();
   const w = [], p = [];
   const view = qs.get("view") || "activos";
   // Pantalla de cocina: solo lo que la central ya ha mandado a cocina
@@ -286,7 +292,7 @@ async function listOrders(user, qs) {
     if (!kid) throw bad("Elige una cocina");
     w.push("o.kitchen_id = ?"); p.push(kid);
     const rows = await q(`SELECT o.*, k.name AS kname, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id WHERE ${w.join(" AND ")} ORDER BY o.id LIMIT 200`, p);
-    return rows.map(o => ({ id: o.id, code: orderCode(o.id), status: o.status, kitchen_id: o.kitchen_id, kname: o.kname, rname: o.rname, items: parseItems(o), notes: o.notes, when_txt: o.when_txt,
+    return rows.map(o => ({ id: o.id, code: orderCode(o.id), status: o.status, kitchen_id: o.kitchen_id, kname: o.kname, rname: o.rname || cdRider(o.id), items: parseItems(o), notes: o.notes, when_txt: o.when_txt,
       created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, customer: (o.customer || "").split(" ")[0] }));
   }
   if (!isMgr && !isRider) throw new E(403, "No tienes permiso para ver pedidos");
@@ -299,12 +305,13 @@ async function listOrders(user, qs) {
   const s = qs.get("q"); if (s) { w.push("(o.customer LIKE ? OR o.phone LIKE ? OR o.address LIKE ? OR o.id = ?)"); const like = "%" + s.slice(0, 40) + "%"; p.push(like, like, like, (parseInt(s.replace(/\D/g, "")) || 0) - 1000); }
   const rows = await q(`SELECT o.*, k.name AS kname, k.address AS kaddr, k.lat AS klat, k.lon AS klon, u.name AS rname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id LEFT JOIN users u ON u.id = o.rider_id
     ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY o.id DESC LIMIT 300`, p);
-  return rows.map(o => ({ ...o, code: orderCode(o.id), items: parseItems(o), token: undefined, ip: undefined, pay_label: PAYS[o.pay_method] || o.pay_method }));
+  return rows.map(o => ({ ...o, rname: o.rname || cdRider(o.id), cd_link: PU.isLinked(o.id) || undefined, code: orderCode(o.id), items: parseItems(o), token: undefined, ip: undefined, pay_label: PAYS[o.pay_method] || o.pay_method }));
 }
 // Mapa en vivo y bandeja de la central
 async function live(user) {
   const isMgr = has(user, "pedidos"); if (!isMgr && !has(user, "cocina")) throw new E(403, "Sin permiso");
   const scoped = user.kitchen_id && !user.is_owner ? user.kitchen_id : null;
+  await PU.syncSoon();
   const [kitchens, riders, orders] = await Promise.all([
     q("SELECT id, name, address, lat, lon, active FROM kitchens ORDER BY name"),
     q(`SELECT u.id, u.name, u.phone, u.perms, u.is_owner, rs.on_shift, rs.lat, rs.lon, rs.acc, rs.speed, rs.shift_at,
@@ -320,7 +327,7 @@ async function live(user) {
     orders: (isMgr ? orders : []).map(o => {
       const items = parseItems(o);
       const base = { id: o.id, code: orderCode(o.id), status: o.status, kitchen_id: o.kitchen_id, rider_id: o.rider_id, lat: o.lat, lon: o.lon, geo_ok: o.geo_ok, when_txt: o.when_txt, cp: o.cp, muni: o.muni,
-        created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, assigned_at: o.assigned_at, rider_seen_at: o.rider_seen_at, n_items: items.reduce((a, l) => a + (l.q || 1), 0) };
+        created_at: o.created_at, accepted_at: o.accepted_at, preparing_at: o.preparing_at, ready_at: o.ready_at, out_at: o.out_at, assigned_at: o.assigned_at, rider_seen_at: o.rider_seen_at, cd_rider: cdRider(o.id) || undefined, n_items: items.reduce((a, l) => a + (l.q || 1), 0) };
       return isMgr ? { ...base, customer: o.customer, phone: o.phone, address: o.address, floor: o.floor, notes: o.notes, total: +o.total, pay_label: PAYS[o.pay_method] || o.pay_method, items } : base;
     })
   };
@@ -346,6 +353,7 @@ async function setStatus(user, id, status, reason) {
   p.push(id);
   await q(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`, p);
   if (status === "entregado" && o.status !== "entregado") P.onDelivered(id).catch(e => console.error("premio amigo:", e.message));
+  PU.onLocalChange(id);
 }
 async function stats(user) {
   const t0 = madridDayStartUTC(), w0 = madridDayStartUTC(6);
@@ -436,7 +444,7 @@ async function route(req, res) {
   const body = () => readBody(req, p === "/admin/upload" ? 6 * 1024 * 1024 : 300 * 1024);
   const auth = async () => A.userFromToken(bearer(req));
 
-  if (p === "/health") { const r = await one("SELECT COUNT(*) n FROM users"); return send(res, 200, { status: "ok", users: r.n }); }
+  if (p === "/health") { const r = await one("SELECT COUNT(*) n FROM users"); return send(res, 200, { status: "ok", users: r.n, puente: PU.status() }); }
   // Público
   if (p === "/public/catalog" && M === "GET") return send(res, 200, await catalog());
   if (p === "/public/coupon" && M === "POST") { const b = await body(); return send(res, 200, await couponCheck(b.code, num(b.subtotal || 0, "Subtotal", { min: 0 }), await C.fromToken(clientToken(req)))); }
@@ -521,7 +529,7 @@ async function route(req, res) {
     const kid = parseInt((await body()).kitchen_id); const k = await one("SELECT id FROM kitchens WHERE id = ?", [kid]); if (!k) throw bad("Elige una cocina");
     const o = await one("SELECT status FROM orders WHERE id = ?", [parseInt(seg[2])]); if (!o) throw new E(404, "Pedido no encontrado");
     if (["en_camino", "entregado", "cancelado"].includes(o.status)) throw bad("Este pedido ya ha salido de cocina");
-    await q("UPDATE orders SET kitchen_id = ? WHERE id = ?", [kid, parseInt(seg[2])]); return send(res, 200, { ok: true });
+    await q("UPDATE orders SET kitchen_id = ? WHERE id = ?", [kid, parseInt(seg[2])]); PU.onLocalChange(); return send(res, 200, { ok: true });
   }
   if (seg[1] === "orders" && seg[3] === "status" && M === "POST") { const b = await body(); await setStatus(user, parseInt(seg[2]), String(b.status), b.reason); return send(res, 200, { ok: true }); }
   if (seg[1] === "orders" && seg[3] === "assign" && M === "POST") {
@@ -638,7 +646,7 @@ async function ensureOwner() {
   await q("INSERT INTO users (username, name, pass, role, perms, is_owner, active, created_at) VALUES (?, ?, ?, 'Administrador', ?, 1, 1, UTC_TIMESTAMP())", [u.toLowerCase(), "Administrador", A.hash(pw), JSON.stringify(A.ALL)]);
   console.log("Cuenta de administrador creada:", u);
 }
-function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).catch(e => { ready = null; throw e; }); return ready; }
+function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
 
 const server = http.createServer(async (req, res) => {
   try { await boot(); await route(req, res); }

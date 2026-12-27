@@ -669,7 +669,13 @@ async function route(req, res) {
   // Zonas
   if (seg[1] === "zones") {
     need(user, "cocinas");
-    if (M === "GET" && !seg[2]) return send(res, 200, await q("SELECT * FROM zones ORDER BY cp"));
+    if (M === "GET" && !seg[2]) {
+      // Cada CP lleva la cocina más cercana a su centro, la distancia y el precio por radio (lo que se cobra si no tiene precio fijo)
+      const [zs, ks, s] = await Promise.all([q("SELECT * FROM zones ORDER BY cp"), q("SELECT id, name, lat, lon FROM kitchens WHERE active = 1 AND lat IS NOT NULL AND lon IS NOT NULL"), db.settings()]);
+      const tiers = kmTiers(s);
+      zs.forEach(z => { if (z.lat == null || z.lon == null || !ks.length) return; const n = ks.map(k => ({ k, d: km(z, k) })).sort((a, c) => a.d - c.d)[0]; z.near_km = Math.round(n.d * 10) / 10; z.near_k = n.k.name; z.radio = envioKm(tiers, n.d); });
+      return send(res, 200, zs);
+    }
     if (seg[2] === "bulk" && M === "POST") {
       const b = await body(); const lines = String(b.text || "").split(/\r?\n/).slice(0, 2000); let n = 0;
       const kid = b.kitchen_id ? parseInt(b.kitchen_id) : null;

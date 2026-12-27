@@ -557,6 +557,7 @@
             <tr><td class="muted">Correo</td><td>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td></tr>
             ${D.telefonos.filter(x => x.tel && x.tel.replace(/\D/g, "").slice(-9) !== telTxt(c.tel)).length ? `<tr><td class="muted">Otros teléfonos en pedidos</td><td>${D.telefonos.filter(x => x.tel.replace(/\D/g, "").slice(-9) !== telTxt(c.tel)).map(x => `${esc(x.tel)} <small class="muted">(${x.n})</small>`).join(", ")}</td></tr>` : ""}
             <tr><td class="muted">Alta</td><td>${dmy(c.alta)}</td></tr>
+            <tr><td class="muted">Contraseña</td><td>${c.clave ? "✅ Tiene contraseña" : "Sin contraseña (entra con código)"}</td></tr>
             <tr><td class="muted">Último acceso</td><td>${c.ultimo_acceso ? ago(c.ultimo_acceso) : "—"} · ${c.sesiones} sesión${c.sesiones === 1 ? "" : "es"} abierta${c.sesiones === 1 ? "" : "s"}</td></tr>
             <tr><td class="muted">Ofertas por correo/SMS</td><td>${c.promo_ok ? "✅ Acepta" : "No"}</td></tr>
             <tr><td class="muted">Invitación</td><td>${c.ref_code ? `Código <b>${esc(c.ref_code)}</b>` : "—"}${c.invitado_por ? ` · le invitó <a href="#/clientes/${c.invitado_por.id}">${esc(c.invitado_por.nombre)}</a>` : ""}</td></tr>

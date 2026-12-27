@@ -21,7 +21,8 @@ async function init(helpers) {
 }
 
 // Sesión sin verificar: solo lo creado desde que entró
-const since = (cli, col = "created_at") => cli.s_verified ? ["", []] : [` AND ${col} >= ?`, [cli.s_created]];
+// Con contraseña puesta a una cuenta antigua sin código: desde que se puso (hist_desde)
+const since = (cli, col = "created_at") => { const d = !cli.s_verified ? cli.s_created : cli.s_verified === 2 ? cli.hist_desde : null; return d ? [` AND ${col} >= ?`, [d]] : ["", []]; };
 const needVerified = cli => { if (!cli.s_verified) throw new H.E(403, "Para esto tienes que entrar con el código que te mandamos"); };
 
 function orderOut(o, full) {
@@ -48,7 +49,7 @@ async function meExtra(cli) {
   top.forEach(o => H.parseItems(o).forEach(l => { cnt[l.n] = (cnt[l.n] || 0) + l.q; }));
   const fav = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => ({ n, v }));
   return {
-    perfil: { promo_ok: !!cli.promo_ok, verificado: !!cli.s_verified, desde: cli.created_at },
+    perfil: { promo_ok: !!cli.promo_ok, verificado: !!cli.s_verified, sesion: cli.s_verified, clave: !!cli.pass, desde: cli.created_at },
     resumen: { pedidos: st.n, entregados: +st.ent || 0, gastado: Math.round((+st.gastado || 0) * 100) / 100, primero: st.primero, ultimo: st.ultimo, favoritos: fav },
     activos: act.map(o => orderOut(o)),
     direcciones: addrs.map(addrOut)
@@ -106,8 +107,8 @@ async function rememberAddress(cid, address, floor, cp) {
 async function exportData(cli) {
   needVerified(cli);
   const [os, ad, cu] = await Promise.all([
-    q("SELECT o.*, k.name AS kname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id WHERE o.customer_id = ? ORDER BY o.id", [cli.id]),
-    q("SELECT * FROM customer_addresses WHERE customer_id = ?", [cli.id]),
+    q(`SELECT o.*, k.name AS kname FROM orders o LEFT JOIN kitchens k ON k.id = o.kitchen_id WHERE o.customer_id = ?${since(cli)[0].replace("created_at", "o.created_at")} ORDER BY o.id`, [cli.id, ...since(cli)[1]]),
+    q(`SELECT * FROM customer_addresses WHERE customer_id = ?${since(cli)[0]}`, [cli.id, ...since(cli)[1]]),
     q("SELECT code, label, value, min, expires, uses, origin FROM coupons WHERE customer_id = ?", [cli.id])
   ]);
   return { exportado: new Date().toISOString(), tienda: "ComidaCerca",
@@ -160,7 +161,7 @@ async function adminGet(id) {
   const gastado = ent.reduce((a, o) => a + +o.total, 0), cnt = {}, kit = {};
   ent.forEach(o => { H.parseItems(o).forEach(l => { cnt[l.n] = (cnt[l.n] || 0) + l.q; }); if (o.kname) kit[o.kname] = (kit[o.kname] || 0) + 1; });
   return {
-    cliente: { id: c.id, nombre: c.name, email: c.email || "", tel: c.phone || "", active: !!c.active, promo_ok: !!c.promo_ok, notes: c.notes || "", alta: c.created_at, ultimo_acceso: c.last_login,
+    cliente: { id: c.id, nombre: c.name, email: c.email || "", tel: c.phone || "", clave: !!c.pass, active: !!c.active, promo_ok: !!c.promo_ok, notes: c.notes || "", alta: c.created_at, ultimo_acceso: c.last_login,
       ref_code: c.ref_code || "", invitado_por: by ? { id: by.id, nombre: by.name } : null, sellos_dados: c.loyalty_given, sesiones: ses.n },
     resumen: { pedidos: os.length, entregados: ent.length, cancelados: os.filter(o => o.status === "cancelado").length, en_curso: os.filter(o => !["entregado", "cancelado"].includes(o.status)).length,
       gastado: Math.round(gastado * 100) / 100, ticket: ent.length ? Math.round(gastado / ent.length * 100) / 100 : 0,
@@ -204,5 +205,5 @@ async function adminCoupon(id, code, active) {
 async function adminLogout(id) { await q("DELETE FROM customer_sessions WHERE customer_id = ?", [id]); }
 async function adminDelete(id) { const c = await one("SELECT id FROM customers WHERE id = ?", [id]); if (!c) throw new H.E(404, "Ese cliente no existe"); await wipe(id); }
 
-module.exports = { init, meExtra, updateMe, orders, addrSave, addrDelete, rememberAddress, exportData, deleteMe, logoutAll,
+module.exports = { since, init, meExtra, updateMe, orders, addrSave, addrDelete, rememberAddress, exportData, deleteMe, logoutAll,
   adminList, adminGet, adminUpdate, adminGift, adminCoupon, adminLogout, adminDelete };

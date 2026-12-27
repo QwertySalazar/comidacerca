@@ -151,7 +151,7 @@ async function catalog() {
   return {
     settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, envio_km: kmTiers(s), segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
       premios: { fid: pr.fid.on ? { n: pr.fid.n, valor: pr.fid.valor, txt: pr.fid.txt } : null, ref: pr.ref.on ? { amigo: pr.ref.amigo, min: pr.ref.min, valor: pr.ref.valor, txt: pr.ref.txt } : null },
-      cuenta: s.registro_rapido === "1" ? { rapido: true, obligatoria: s.solo_cuenta === "1", email: true, sms: true } : { obligatoria: s.solo_cuenta === "1" && (C.channels().email || C.channels().sms), ...C.channels() } },
+      cuenta: { clave: true, obligatoria: s.solo_cuenta === "1", rapido: s.registro_rapido === "1", ...C.channels() } },
     restaurantes: brands.map(b => {
       let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
       const rt = rate[b.id];
@@ -483,12 +483,26 @@ async function route(req, res) {
     if ((await db.settings()).registro_rapido !== "1") throw new E(403, "Ahora hay que entrar con un código");
     const b = await body(); return send(res, 200, await withRef(await C.quick(b, ipOf(req)), b.ref));
   }
+  // Cuenta con contraseña: crear (al pedir), entrar y cambiarla
+  if (p === "/public/account/register" && M === "POST") { const b = await body(); return send(res, 200, await withRef(await C.register(b, ipOf(req)), b.ref)); }
+  if (p === "/public/account/login" && M === "POST") {
+    const b = await body(), ip = ipOf(req), kIp = "clip|" + ip, kU = "cliu|" + String(b.user || "").replace(/\s/g, "").toLowerCase().slice(-40);
+    if (A.tooMany(kIp) || A.tooMany(kU)) throw new E(429, "Demasiados intentos. Espera 15 minutos o entra con un código.");
+    try { const r = await C.login(b); A.ok(kIp); A.ok(kU); return send(res, 200, r); } catch (e) { if (e.code === 400) { A.fail(kIp); A.fail(kU); } throw e; }
+  }
+  if (p === "/public/account/password" && M === "POST") {
+    const tk = clientToken(req), cli = await C.fromToken(tk); if (!cli) throw new E(401, "Entra de nuevo");
+    const key = "clipw|" + cli.id; if (A.tooMany(key)) throw new E(429, "Demasiados intentos. Espera 15 minutos.");
+    try { await C.setPassword(cli, await body(), tk); A.ok(key); } catch (e) { if (e.code === 400) A.fail(key); throw e; }
+    return send(res, 200, { ok: true, cliente: { ...C.pub(cli), clave: true } });
+  }
   if (p === "/public/account/logout" && M === "POST") { await C.logout(clientToken(req)); return send(res, 200, { ok: true }); }
   if (p === "/public/account/me") {
     const cli = await C.fromToken(clientToken(req)); if (!cli) throw new E(401, "Entra de nuevo");
     if (M === "PUT") { const b = await body(); const n = str(b.nombre, 80, true, "Nombre"); await q("UPDATE customers SET name = ? WHERE id = ?", [n, cli.id]); cli.name = n; }
     // Sesión sin código (registro rápido): solo los pedidos hechos desde que entró
-    const os = await q(`SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ? ${cli.s_verified ? "" : "AND created_at >= ?"} ORDER BY id DESC LIMIT 15`, cli.s_verified ? [cli.id] : [cli.id, cli.s_created]);
+    const [sw, sp] = PF.since(cli);
+    const os = await q(`SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ?${sw} ORDER BY id DESC LIMIT 15`, [cli.id, ...sp]);
     return send(res, 200, { cliente: C.pub(cli), premios: await P.status(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })), ...(await PF.meExtra(cli)) });
   }
   // Panel del cliente: historial, direcciones, preferencias y privacidad

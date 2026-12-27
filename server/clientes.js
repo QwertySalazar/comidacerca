@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const { spawn } = require("child_process");
 const { q, one } = require("./db");
+const A = require("./auth"); // mismo hash (scrypt) que las contraseñas del panel
 
 const CODE_MIN = 10;          // minutos que vale un código
 const MAX_TRIES = 5;          // intentos por código
@@ -37,7 +38,11 @@ const SCHEMA = [
     ip VARCHAR(45), expires DATETIME NOT NULL, created_at DATETIME NOT NULL, INDEX(dest), INDEX(ip), INDEX(created_at))`,
   `ALTER TABLE orders ADD COLUMN customer_id INT NULL`,
   `ALTER TABLE customer_sessions ADD COLUMN verified TINYINT NOT NULL DEFAULT 1`,
-  `ALTER TABLE orders ADD INDEX customer_id (customer_id)`
+  `ALTER TABLE orders ADD INDEX customer_id (customer_id)`,
+  // Contraseña del cliente. hist_desde: si alguien pone contraseña a una cuenta antigua sin demostrar que es suya,
+  // con la contraseña solo ve lo hecho desde ese momento (el historial anterior vuelve al entrar con código).
+  `ALTER TABLE customers ADD COLUMN pass VARCHAR(255) NULL`,
+  `ALTER TABLE customers ADD COLUMN hist_desde DATETIME NULL`
 ];
 async function init() {
   for (const s of SCHEMA) { try { await q(s); } catch (e) { if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(e.code)) throw e; } }
@@ -218,7 +223,7 @@ async function verifyCode(b, ip) {
     try { await q(`INSERT INTO customers (${col}, name, created_at) VALUES (?, ?, UTC_TIMESTAMP())`, [dest, name]); } catch (e) { if (e.code !== "ER_DUP_ENTRY") throw e; }
     cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
   }
-  await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
+  await q("UPDATE customers SET last_login = UTC_TIMESTAMP(), hist_desde = NULL WHERE id = ?", [cu.id]);
   return { token: await newSession(cu.id, 1), cliente: pub(cu), nuevo: !!isNew, id: cu.id };
 }
 async function newSession(cid, verified) {
@@ -240,6 +245,7 @@ async function quick(b, ip) {
   if (name.length < 2) throw bad("Escribe tu nombre");
   let cu = await one(`SELECT * FROM customers WHERE ${col} = ?`, [dest]);
   if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada.");
+  if (cu && cu.pass) throw new E(409, "Esta cuenta tiene contraseña. Entra con ella.");
   const nuevo = !cu;
   if (!cu) {
     try { await q(`INSERT INTO customers (${col}, name, created_at) VALUES (?, ?, UTC_TIMESTAMP())`, [dest, name]); } catch (e) { if (e.code !== "ER_DUP_ENTRY") throw e; }
@@ -250,11 +256,67 @@ async function quick(b, ip) {
   return { token: await newSession(cu.id, 0), cliente: pub(cu), nuevo, id: cu.id };
 }
 
-const pub = c => ({ nombre: c.name, email: c.email || "", tel: c.phone ? c.phone.replace(/^\+34/, "") : "" });
+const pub = c => ({ nombre: c.name, email: c.email || "", tel: c.phone ? c.phone.replace(/^\+34/, "") : "", clave: !!c.pass });
+
+// ---------- Contraseña: crear cuenta, entrar y cambiarla
+// Sesiones: verified 0 = sin comprobar (registro rápido), 1 = con código, 2 = con contraseña
+const PASS_MIN = 8;
+function passOk(p) {
+  p = String(p || "");
+  if (p.length < PASS_MIN) throw bad(`La contraseña necesita al menos ${PASS_MIN} caracteres`);
+  if (p.length > 100) throw bad("La contraseña es demasiado larga");
+  if (/^(\d)\1+$|^12345678|^password|^contrase/i.test(p)) throw bad("Esa contraseña es muy fácil de adivinar. Prueba otra.");
+  return p;
+}
+async function register(b, ip) {
+  if (b.web || !(+b.ms >= 2000)) throw bad("Inténtalo de nuevo en unos segundos");
+  const l = (quickIp.get(ip) || []).filter(t => Date.now() - t < 3600000);
+  if (l.length >= 10) throw new E(429, "Demasiadas cuentas desde esta conexión. Prueba más tarde.");
+  const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  if (name.length < 2) throw bad("Escribe tu nombre");
+  const tel = normDest("sms", b.tel);
+  const email = String(b.email || "").trim() ? normDest("email", b.email) : null;
+  const hash = A.hash(passOk(b.pass));
+  const byTel = await one("SELECT * FROM customers WHERE phone = ?", [tel]);
+  const byMail = email ? await one("SELECT * FROM customers WHERE email = ?", [email]) : null;
+  if ((byTel && byTel.pass) || (byMail && byMail.pass)) throw new E(409, `Ese ${byTel && byTel.pass ? "móvil" : "correo"} ya tiene cuenta. Entra con tu contraseña.`);
+  if (byTel && byMail && byTel.id !== byMail.id) throw bad("Ese correo ya está en otra cuenta. Usa otro o déjalo vacío.");
+  let cu = byTel || byMail;
+  if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada. Llámanos si necesitas ayuda.");
+  const nuevo = !cu;
+  try {
+    if (cu) await q("UPDATE customers SET name = ?, pass = ?, phone = COALESCE(phone, ?), email = COALESCE(email, ?), hist_desde = UTC_TIMESTAMP(), last_login = UTC_TIMESTAMP() WHERE id = ?", [name, hash, tel, email, cu.id]);
+    else { const r = await q("INSERT INTO customers (phone, email, name, pass, created_at, last_login) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())", [tel, email, name, hash]); cu = { id: r.insertId }; }
+  } catch (e) { if (e.code === "ER_DUP_ENTRY") throw bad("Ese móvil o correo ya está en otra cuenta"); throw e; }
+  cu = await one("SELECT * FROM customers WHERE id = ?", [cu.id]);
+  l.push(Date.now()); quickIp.set(ip, l);
+  return { token: await newSession(cu.id, 2), cliente: pub(cu), nuevo, id: cu.id };
+}
+async function login(b) {
+  const u = String(b.user || "").trim();
+  if (!u) throw bad("Escribe tu móvil o tu correo");
+  const via = u.includes("@") ? "email" : "sms";
+  const dest = normDest(via, u);
+  const cu = await one(`SELECT * FROM customers WHERE ${via === "email" ? "email" : "phone"} = ?`, [dest]);
+  if (cu && !cu.pass && b.pass) throw new E(409, "Esta cuenta aún no tiene contraseña. Pulsa «Crear cuenta» con tus datos para ponerle una.");
+  if (!cu || !A.verify(String(b.pass || ""), cu.pass)) throw bad("Móvil/correo o contraseña incorrectos");
+  if (!cu.active) throw new E(403, "Esta cuenta está desactivada. Llámanos si necesitas ayuda.");
+  await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
+  return { token: await newSession(cu.id, 2), cliente: pub(cu), nuevo: false };
+}
+// Cambiar o poner contraseña. Con sesión por código (te acabamos de mandar uno) no hace falta la actual: así se recupera.
+async function setPassword(cli, b, token) {
+  const nueva = passOk(b.nueva);
+  if (cli.pass && cli.s_verified !== 1 && !A.verify(String(b.actual || ""), cli.pass)) throw bad("La contraseña actual no es correcta");
+  await q("UPDATE customers SET pass = ?" + (cli.s_verified ? "" : ", hist_desde = COALESCE(hist_desde, ?)") + " WHERE id = ?", cli.s_verified ? [A.hash(nueva), cli.id] : [A.hash(nueva), cli.s_created, cli.id]);
+  // Se cierran las demás sesiones (por si alguien más tenía la cuenta abierta)
+  await q("DELETE FROM customer_sessions WHERE customer_id = ? AND token_hash <> ?", [cli.id, sha(token)]);
+  if (!cli.s_verified) await q("UPDATE customer_sessions SET verified = 2 WHERE token_hash = ?", [sha(token)]);
+}
 async function fromToken(token) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   return one("SELECT c.*, s.verified AS s_verified, s.created_at AS s_created FROM customer_sessions s JOIN customers c ON c.id = s.customer_id WHERE s.token_hash = ? AND s.expires > UTC_TIMESTAMP() AND c.active = 1", [sha(token)]);
 }
 async function logout(token) { if (token && /^[a-f0-9]{64}$/.test(token)) await q("DELETE FROM customer_sessions WHERE token_hash = ?", [sha(token)]); }
 
-module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub, normDest };
+module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub, normDest, register, login, setPassword };

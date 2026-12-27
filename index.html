@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="image" href="img/hero.webp">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 
@@ -96,7 +96,28 @@
 <div class="sheet" id="loginSheet" hidden>
   <div class="sheet-card small" role="dialog" aria-modal="true" aria-labelledby="lgTitle">
     <button class="x abs" data-close aria-label="Cerrar">✕</button>
-    <form id="lgStep1" class="addr-form" novalidate>
+    <form id="lgPw" class="addr-form" novalidate autocomplete="on">
+      <h3 id="lgPwTitle">Entra en tu cuenta</h3>
+      <div class="seg lg-via" id="lgMode"><label><input type="radio" name="lgmode" value="entrar" checked>Entrar</label><label><input type="radio" name="lgmode" value="crear">Crear cuenta</label></div>
+      <p class="muted" id="lgPwWhy"></p>
+      <input id="lgRName" placeholder="Tu nombre" autocomplete="name" maxlength="80" aria-label="Tu nombre" hidden>
+      <input id="lgUser" placeholder="Móvil o correo" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Móvil o correo">
+      <input id="lgRTel" type="tel" inputmode="tel" placeholder="Tu móvil (ej. 612 345 678)" autocomplete="tel" aria-label="Tu móvil" hidden>
+      <input id="lgREmail" type="email" inputmode="email" placeholder="Tu correo (opcional, para recuperar la contraseña)" autocomplete="email" autocapitalize="none" aria-label="Tu correo" hidden>
+      <div class="pw-wrap"><input id="lgPass" type="password" placeholder="Contraseña" autocomplete="current-password" aria-label="Contraseña" maxlength="100"><button type="button" class="pw-eye" data-eye="lgPass" aria-label="Ver contraseña">👁</button></div>
+      <input name="web" id="lgPwWeb" tabindex="-1" autocomplete="off" class="hp" aria-hidden="true">
+      <div class="addr-msg" id="lgPwMsg"></div>
+      <button class="btn block" id="lgPwBtn">Entrar</button>
+      <div class="lg-links"><button type="button" class="linkb" id="lgForgot">¿Olvidaste tu contraseña?</button></div>
+    </form>
+    <form id="lgStep3" class="addr-form" novalidate hidden>
+      <h3>Crea tu nueva contraseña</h3>
+      <p class="muted">La usarás para entrar a partir de ahora (al menos 8 caracteres).</p>
+      <div class="pw-wrap"><input id="lgNewPass" type="password" placeholder="Nueva contraseña" autocomplete="new-password" aria-label="Nueva contraseña" maxlength="100"><button type="button" class="pw-eye" data-eye="lgNewPass" aria-label="Ver contraseña">👁</button></div>
+      <div class="addr-msg" id="lgMsg3"></div>
+      <button class="btn block" id="lgNewOk">Guardar y entrar</button>
+    </form>
+    <form id="lgStep1" class="addr-form" novalidate hidden>
       <h3 id="lgTitle">Entra o crea tu cuenta</h3>
       <p class="muted" id="lgWhy">Te mandamos un código de 6 números. Sin contraseñas.</p>
       <div class="seg lg-via" id="lgVia"></div>
@@ -105,6 +126,7 @@
       <input name="web" id="lgWeb" tabindex="-1" autocomplete="off" class="hp" aria-hidden="true">
       <div class="addr-msg" id="lgMsg1"></div>
       <button class="btn block" id="lgSend">Enviarme el código</button>
+      <div class="lg-links"><button type="button" class="linkb" id="lgBackPw">← Volver</button></div>
     </form>
     <form id="lgStep2" class="addr-form" novalidate hidden>
       <h3>Escribe el código</h3>
@@ -113,7 +135,7 @@
       <input id="lgName" placeholder="Tu nombre" autocomplete="name" maxlength="80" aria-label="Tu nombre" hidden>
       <div class="addr-msg" id="lgMsg2"></div>
       <button class="btn block" id="lgOk">Entrar</button>
-      <div class="lg-links"><button type="button" class="linkb" id="lgBack">← Cambiar</button><button type="button" class="linkb" id="lgAgain" disabled>Reenviar</button></div>
+      <div class="lg-links"><button type="button" class="linkb" id="lgBack">← Volver</button><button type="button" class="linkb" id="lgAgain" disabled>Reenviar</button></div>
     </form>
   </div>
 </div>
@@ -123,6 +145,6 @@
 <script src="zonas.js?v=2"></script>
 <script src="data.js?v=2"></script>
 <script src="img/creditos.js?v=2"></script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

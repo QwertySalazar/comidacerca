@@ -594,3 +594,7 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
 .ghost.danger{color:var(--r2);border-color:#f3c2b6}
 #myAddrs{margin:0}#myAddrs:empty{display:none}#myAddrs .chip.on{border-color:var(--ink);background:var(--soft);color:var(--ink)}
 @media(max-width:480px){.acc-kpis b{font-size:1.1rem}.acc-kpis div{padding:10px}}
+/* Contraseña del cliente */
+.pw-wrap{position:relative}.pw-wrap input{width:100%;padding-right:3rem!important}
+.pw-eye{position:absolute;right:.4rem;top:50%;transform:translateY(-50%);border:0;background:none;font-size:1.1rem;padding:.3rem .5rem;cursor:pointer}
+#lgPw [hidden],#lgForgot[hidden]{display:none!important}

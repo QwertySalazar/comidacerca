@@ -457,7 +457,8 @@ async function loadDemo() {
 // ---------- Router
 async function route(req, res) {
   const u = new URL(req.url, "http://x");
-  let p = u.pathname; if (p.startsWith(BASE)) p = p.slice(BASE.length); p = p.replace(/\/+$/, "") || "/";
+  // Con comidacerca.com la API llega como /api/… (sin /comidacerca delante)
+  let p = u.pathname; if (p.startsWith(BASE)) p = p.slice(BASE.length); else if (/^\/api(\/|$)/.test(p)) p = p.slice(4); p = p.replace(/\/+$/, "") || "/";
   const M = req.method, seg = p.split("/").filter(Boolean);
   const body = () => readBody(req, p === "/admin/upload" ? 6 * 1024 * 1024 : 300 * 1024);
   const auth = async () => A.userFromToken(bearer(req));

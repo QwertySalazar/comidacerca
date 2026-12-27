@@ -8,7 +8,7 @@ const SCHEMA = [
   `ALTER TABLE coupons ADD COLUMN customer_id INT NULL`,
   `ALTER TABLE coupons ADD COLUMN label VARCHAR(80) NOT NULL DEFAULT ''`,
   `ALTER TABLE coupons ADD COLUMN origin VARCHAR(12) NOT NULL DEFAULT ''`,
-  `ALTER TABLE coupons ADD INDEX (customer_id)`,
+  `ALTER TABLE coupons ADD INDEX customer_id (customer_id)`,
   `ALTER TABLE customers ADD COLUMN ref_code VARCHAR(12) NULL UNIQUE`,
   `ALTER TABLE customers ADD COLUMN referred_by INT NULL`,
   `ALTER TABLE customers ADD COLUMN ref_rewarded TINYINT NOT NULL DEFAULT 0`,

@@ -29,7 +29,7 @@ const SCHEMA = [
     ip VARCHAR(45), expires DATETIME NOT NULL, created_at DATETIME NOT NULL, INDEX(dest), INDEX(ip), INDEX(created_at))`,
   `ALTER TABLE orders ADD COLUMN customer_id INT NULL`,
   `ALTER TABLE customer_sessions ADD COLUMN verified TINYINT NOT NULL DEFAULT 1`,
-  `ALTER TABLE orders ADD INDEX (customer_id)`
+  `ALTER TABLE orders ADD INDEX customer_id (customer_id)`
 ];
 async function init() {
   for (const s of SCHEMA) { try { await q(s); } catch (e) { if (!["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME"].includes(e.code)) throw e; } }

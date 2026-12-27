@@ -1,6 +1,7 @@
 (() => {
   "use strict";
-  const API = "../api";
+  // En comidacerca.com la API sigue en qwertyresto.xyz (una sola copia del servidor y del puente con CD)
+  const API = /(^|\.)comidacerca\.com$/.test(location.hostname) ? "https://qwertyresto.xyz/comidacerca/api" : "../api";
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -287,7 +288,7 @@
     await loadOrders();
   };
   // Ticket de 80 mm con la marca ComidaCerca (va en la bolsa: el cliente ve de dónde viene su pedido)
-  const TICKET_WEB = "qwertyresto.xyz/comidacerca";
+  const TICKET_WEB = "comidacerca.com";
   let logoSvg = null;
   async function ticketLogo() {
     if (logoSvg !== null) return logoSvg;

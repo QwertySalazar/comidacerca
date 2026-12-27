@@ -10,7 +10,8 @@
   const img = n => !n ? NOIMG : /^https?:|\//.test(n) ? n : `img/${n}.webp`;
 
   // ---------- Datos: base de datos real (api/) o, si no hay servidor (GitHub Pages), datos de ejemplo
-  const API = "api";
+  // En comidacerca.com la API sigue en qwertyresto.xyz (una sola copia del servidor y del puente con CD)
+  const API = /(^|\.)comidacerca\.com$/.test(location.hostname) ? "https://qwertyresto.xyz/comidacerca/api" : "api";
   let LIVE = false, SET = {};
   try {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);

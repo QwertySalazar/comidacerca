@@ -671,7 +671,16 @@ async function ensureOwner() {
 }
 function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).then(bebFloor).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
 
+// comidacerca.com usa esta misma API (una sola copia del Node y del puente): se permite su origen
+const CORS_OK = new Set(["https://comidacerca.com", "https://www.comidacerca.com"]);
 const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin;
+  if (origin && CORS_OK.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization"); res.setHeader("Access-Control-Max-Age", "600");
+    if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+  }
   try { await boot(); await route(req, res); }
   catch (e) {
     const code = e instanceof E || e instanceof C.E ? e.code : 500;

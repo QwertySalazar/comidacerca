@@ -148,7 +148,7 @@ async function catalog() {
   const Z = {}; zones.forEach(z => (Z[z.cp] = z.envio == null ? [z.muni, z.lat, z.lon] : [z.muni, z.lat, z.lon, +z.envio]));
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
-    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
+    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, envio_km: kmTiers(s), segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
       premios: { fid: pr.fid.on ? { n: pr.fid.n, valor: pr.fid.valor, txt: pr.fid.txt } : null, ref: pr.ref.on ? { amigo: pr.ref.amigo, min: pr.ref.min, valor: pr.ref.valor, txt: pr.ref.txt } : null },
       cuenta: s.registro_rapido === "1" ? { rapido: true, obligatoria: s.solo_cuenta === "1", email: true, sms: true } : { obligatoria: s.solo_cuenta === "1" && (C.channels().email || C.channels().sms), ...C.channels() } },
     restaurantes: brands.map(b => {
@@ -187,6 +187,14 @@ function segundaDesc(lines, D, pct) {
   return r2(Object.values(by).reduce((a, g) => a + Math.floor(g.n / 2) * g.min * pct / 100, 0));
 }
 
+// Envío por distancia (en línea recta) desde la cocina más cercana: [[hasta km, precio], ...]. Más lejos = el último precio
+const KM_DEF = [[2, 2.99], [4, 3.99], [6, 4.99], [9, 5.99], [12, 6.99]];
+function kmTiers(s) {
+  try { const t = JSON.parse(s.envio_km || ""); if (Array.isArray(t) && t.length) return t.map(([k, p]) => [+k, +p]).filter(([k, p]) => k > 0 && p >= 0).sort((a, b) => a[0] - b[0]); } catch (e) {}
+  return KM_DEF;
+}
+const envioKm = (tiers, d) => (tiers.find(([k]) => d <= k + 1e-9) || tiers[tiers.length - 1])[1];
+
 const orderLimit = new Map();
 async function createOrder(b, ip, cli) {
   const s = await db.settings();
@@ -201,6 +209,15 @@ async function createOrder(b, ip, cli) {
   const cp = str(b.cp, 5, true, "Código postal");
   const zone = await one("SELECT * FROM zones WHERE cp = ? AND active = 1", [cp]);
   if (!zone || !zone.kitchen_id) throw bad(`Aún no repartimos en el código postal ${cp}`);
+  // Si el cliente compartió su ubicación (y está cerca de su CP) se usa ese punto exacto: geo_ok 3
+  const gLat = Number(b.lat), gLon = Number(b.lon);
+  const gps = b.lat != null && b.lon != null && Number.isFinite(gLat) && Number.isFinite(gLon) && inArea(gLat, gLon) && (zone.lat == null || km(zone, { lat: gLat, lon: gLon }) < 6);
+  // Cocina más cercana a su ubicación (o al centro de su CP); la tienda calcula lo mismo para enseñar el envío
+  const here = gps ? { lat: gLat, lon: gLon } : zone.lat != null ? { lat: zone.lat, lon: zone.lon } : null;
+  const ks = await q("SELECT * FROM kitchens WHERE active = 1");
+  if (!ks.length) throw bad("Ahora mismo no hay cocinas disponibles");
+  const near = here ? ks.filter(k => k.lat != null && k.lon != null).map(k => ({ k, d: km(here, k) })).sort((a, c) => a.d - c.d)[0] : null;
+  const kitchen = near ? near.k : ks.find(k => k.id === zone.kitchen_id) || ks[0];
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   const pay = String(b.pago || ""); if (!pagos.includes(pay) || !PAYS[pay]) throw bad("Elige una forma de pago");
   const when = b.cuando === "ya" || !b.cuando ? "ya" : String(b.cuando); if (when !== "ya" && !/^\d{2}:\d{2}$/.test(when)) throw bad("Hora no válida");
@@ -233,21 +250,13 @@ async function createOrder(b, ip, cli) {
   const minimo = Math.max(...brandsIn.map(x => +x.minimo));
   if (sub < minimo) throw bad(`El pedido mínimo es ${minimo.toFixed(2).replace(".", ",")} €`);
   const envioGratis = +s.envio_gratis || 0;
-  const delivery = envioGratis && sub >= envioGratis ? 0 : zone.envio != null ? +zone.envio : Math.max(...brandsIn.map(x => +x.envio)); // precio del CP si lo tiene
+  // Precio fijo del CP si lo tiene; si no, por distancia a la cocina más cercana; sin coordenadas, el de la marca
+  const delivery = envioGratis && sub >= envioGratis ? 0 : zone.envio != null ? +zone.envio : near ? envioKm(kmTiers(s), near.d) : Math.max(...brandsIn.map(x => +x.envio));
   const service = +s.servicio || 0;
   const cup = b.cupon ? await couponCheck(b.cupon, sub, cli) : null;
   const discount = r2((cup ? cup.desc : 0) + segundaDesc(lines, D, s.segunda_pct));
   const total = r2(Math.max(0, sub + delivery + service - discount + tip));
-  let kitchen = await one("SELECT * FROM kitchens WHERE id = ? AND active = 1", [zone.kitchen_id]);
-  if (!kitchen) {
-    const ks = await q("SELECT * FROM kitchens WHERE active = 1");
-    if (!ks.length) throw bad("Ahora mismo no hay cocinas disponibles");
-    kitchen = zone.lat != null ? ks.filter(k => k.lat != null).sort((a, c) => km(zone, a) - km(zone, c))[0] || ks[0] : ks[0];
-  }
   const token = crypto.randomBytes(16).toString("hex");
-  // Si el cliente compartió su ubicación (y está cerca de su CP) se usa ese punto exacto: geo_ok 3
-  const gLat = Number(b.lat), gLon = Number(b.lon);
-  const gps = b.lat != null && b.lon != null && Number.isFinite(gLat) && Number.isFinite(gLon) && inArea(gLat, gLon) && (zone.lat == null || km(zone, { lat: gLat, lon: gLon }) < 6);
   const g = gps ? { lat: gLat, lon: gLon } : await geocode(address, cp, zone.muni, zone);
   const lat = g ? g.lat : zone.lat, lon = g ? g.lon : zone.lon, geoOk = gps ? 3 : g ? (g.exact ? 2 : 1) : 0; // 3 = ubicación del cliente, 2 = portal exacto, 1 = calle, 0 = centro del CP
   const etaMax = Math.max(...brandsIn.map(x => +x.t_max || 35));
@@ -554,7 +563,11 @@ async function route(req, res) {
       nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), email: () => str(b.email, 120, false, "Email"),
       ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })), segunda_pct: () => String(Math.round(num(b.segunda_pct || 0, "Descuento 2ª unidad", { min: 0, max: 90 }))),
       horario: () => str(b.horario, 120, false, "Horario"), solo_cuenta: () => String(bool(b.solo_cuenta)), registro_rapido: () => String(bool(b.registro_rapido)), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
-      legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad")
+      legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad"),
+      envio_km: () => {
+        const t = String(b.envio_km || "").split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).map(x => { const m = x.replace(/km|€/gi, "").match(/^([\d.,]+)\s*[:=]\s*([\d.,]+)$/); if (!m) throw bad(`Envío por distancia: «${x}» no se entiende (usa km:precio)`); return [num(m[1], "Km", { min: 0.1, max: 200 }), num(m[2], "Precio", { min: 0, max: 99 })]; });
+        if (!t.length) throw bad("Envío por distancia: pon al menos un tramo"); return JSON.stringify(t.sort((a, c) => a[0] - c[0]));
+      }
     };
     for (const k of Object.keys(val)) if (k in b) await q("REPLACE INTO settings (k, v) VALUES (?, ?)", [k, val[k]()]);
     return send(res, 200, await db.settings());

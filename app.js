@@ -18,7 +18,7 @@
     if (r.ok && /json/.test(r.headers.get("content-type") || "")) {
       const c = await r.json(); LIVE = true; SET = c.settings || {};
       Object.assign(window, { CC_RESTAURANTES: c.restaurantes, CC_CATEGORIAS: c.categorias, CC_PROMOS: c.promos, CC_COCINAS: c.cocinas, CC_CUPONES: {},
-        CC_ZONAS: { [SET.ciudad || "Tu ciudad"]: c.zonas }, CC_ENVIO: { gratisDesde: SET.envio_gratis, servicio: SET.servicio } });
+        CC_ZONAS: { [SET.ciudad || "Tu ciudad"]: c.zonas }, CC_ENVIO: { gratisDesde: SET.envio_gratis, servicio: SET.servicio, km: SET.envio_km } });
     } else if (r.status !== 404) throw new Error("api " + r.status);
   } catch (e) {
     document.getElementById("app").innerHTML = `<div class="wrap empty-state" style="padding:80px 20px"><div class="e">🔌</div><h2>No podemos cargar la carta ahora mismo</h2><p class="muted">Inténtalo de nuevo en unos minutos.</p><button class="btn" onclick="location.reload()">Reintentar</button></div>`;
@@ -71,7 +71,15 @@
   const ZALL = Object.assign({}, ...Object.values(ZONAS)), CIUDAD = Object.keys(ZONAS)[0] || "";
   const zonaDe = cp => { for (const c in ZONAS) if (ZONAS[c][cp]) { const [muni, lat, lon, envio] = ZONAS[c][cp]; return { ciudad: c, muni, lat, lon, envio: envio == null ? null : envio }; } return null; };
   // Envío: el precio del código postal elegido si lo tiene; si no, el de la marca
-  const envioCp = () => { const z = S.addr && zonaDe(S.addr.cp); return z && z.envio != null ? z.envio : null; };
+  // Si el CP no tiene precio fijo: por distancia a la cocina más cercana (desde su ubicación o el centro del CP), igual que el servidor
+  const envioCp = () => {
+    const z = S.addr && zonaDe(S.addr.cp); if (!z) return null;
+    if (z.envio != null) return z.envio;
+    const T = ENVIO.km; if (!Array.isArray(T) || !T.length || z.lat == null || !COCINAS || !COCINAS.length) return null;
+    const g = S.addr.gps, here = g && g.lat != null && km(z, g) < 6 ? g : z;
+    const d = Math.min(...COCINAS.map(k => km(here, k)));
+    return (T.find(([k]) => d <= k + 1e-9) || T[T.length - 1])[1];
+  };
   const envioDe = r => { const e = envioCp(); return e != null ? e : r.envio; };
   const cocinaDe = a => a && COCINAS.length ? COCINAS.map(k => ({ ...k, d: km(a, k) })).sort((x, y) => x.d - y.d)[0] : null;
   const etaDe = r => { const k = cocinaDe(S.addr); const extra = k ? Math.min(12, Math.round(k.d * 1.6)) : 0; return [r.tiempo[0] + extra, r.tiempo[1] + extra]; };

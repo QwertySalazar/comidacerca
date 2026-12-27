@@ -11,6 +11,14 @@ const MAX_TRIES = 5;          // intentos por código
 const SESSION_DAYS = 90;
 const SENDMAIL = process.env.SENDMAIL || "/usr/sbin/sendmail";
 const MAIL_FROM = process.env.MAIL_FROM || "";                  // ej. ComidaCerca <no-reply@tudominio>
+// SMTP (Spacemail): el hosting solo deja enviar con sendmail desde su dirección interna, así que con
+// SMTP_HOST/SMTP_USER/SMTP_PASS el correo sale por SMTP con el remitente de MAIL_FROM.
+const SMTP = { host: process.env.SMTP_HOST, port: parseInt(process.env.SMTP_PORT) || 465, user: process.env.SMTP_USER, pass: process.env.SMTP_PASS };
+let smtpT = null;
+function smtp() {
+  if (!smtpT) smtpT = require("nodemailer").createTransport({ host: SMTP.host, port: SMTP.port, secure: SMTP.port === 465, auth: { user: SMTP.user, pass: SMTP.pass }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000 });
+  return smtpT;
+}
 const TW = { sid: process.env.TWILIO_SID, token: process.env.TWILIO_TOKEN, from: process.env.TWILIO_FROM };
 const SMS_DAY_MAX = parseInt(process.env.SMS_DAILY_MAX) || 150; // tope de SMS al día (para no disparar el gasto)
 const DEV = process.env.DEV_CODES === "1";                      // solo pruebas locales: el código sale en la consola
@@ -37,7 +45,7 @@ async function init() {
   await q("DELETE FROM verify_codes WHERE created_at < UTC_TIMESTAMP() - INTERVAL 3 DAY");
 }
 
-const canEmail = () => DEV || (!!MAIL_FROM && fs.existsSync(SENDMAIL));
+const canEmail = () => DEV || (!!MAIL_FROM && (!!(SMTP.host && SMTP.user && SMTP.pass) || fs.existsSync(SENDMAIL)));
 const canSms = () => DEV || !!(TW.sid && TW.token && TW.from);
 const channels = () => ({ email: canEmail(), sms: canSms() });
 
@@ -61,24 +69,59 @@ function normDest(via, v) {
 const mask = (via, d) => via === "email" ? d.replace(/^(.)(.*)(@.*)$/, (m, a, b, c) => a + "•".repeat(Math.min(6, b.length)) + c) : d.slice(0, 3) + " ••• ••• " + d.slice(-3);
 
 // ---------- Envío
-function sendMail(to, code) {
+const WEB = process.env.PUBLIC_WEB || "https://comidacerca.com";
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function mailBody(code, nuevo) {
+  const titulo = nuevo ? "Te damos la bienvenida a ComidaCerca" : "Tu código para entrar";
+  const intro = nuevo ? "Estás a un paso de crear tu cuenta. Escribe este código en la web para confirmar tu correo:"
+    : "Usa este código para entrar en tu cuenta de ComidaCerca:";
+  const host = WEB.replace(/^https?:\/\//, "");
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>${esc(titulo)}</title></head>
+<body style="margin:0;padding:0;background:#f6f1ec;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${code} es tu código de ComidaCerca. Caduca en ${CODE_MIN} minutos.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f1ec"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 2px 12px rgba(29,26,23,.08)">
+<tr><td style="height:6px;background:#e8452c;font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td align="center" style="padding:28px 24px 8px"><a href="${WEB}" style="text-decoration:none"><img src="${WEB}/marca/logo-600.png" width="210" alt="ComidaCerca" style="display:block;width:210px;max-width:70%;height:auto;border:0"></a></td></tr>
+<tr><td style="padding:16px 32px 0;font-family:Arial,Helvetica,sans-serif;color:#1d1a17">
+<h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;text-align:center">${esc(titulo)}</h1>
+<p style="margin:0;font-size:15px;line-height:1.55;color:#4a433d;text-align:center">${esc(intro)}</p></td></tr>
+<tr><td align="center" style="padding:22px 32px 6px"><div style="display:inline-block;background:#fff4f1;border:2px dashed #e8452c;border-radius:12px;padding:14px 26px;font-family:'Courier New',Courier,monospace;font-size:36px;font-weight:bold;letter-spacing:10px;color:#1d1a17">${code}</div></td></tr>
+<tr><td style="padding:10px 32px 26px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#6b625a;text-align:center">Caduca en <b>${CODE_MIN} minutos</b> y solo sirve una vez.</td></tr>
+<tr><td style="padding:0 32px"><div style="border-top:1px solid #efe7e1"></div></td></tr>
+<tr><td style="padding:18px 32px 26px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.55;color:#6b625a">
+🔒 <b>Por tu seguridad:</b> nadie de ComidaCerca te pedirá este código por teléfono, WhatsApp ni correo. Si no lo has pedido tú, ignora este mensaje: tu cuenta sigue protegida.</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px"><tr><td style="padding:18px 24px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#8a8078;text-align:center">
+<b style="color:#e8452c">ComidaCerca</b> · Comida rica, cerca de ti<br>
+<a href="${WEB}" style="color:#8a8078;text-decoration:underline">${esc(host)}</a><br>
+Recibes este correo porque se pidió un código para esta dirección en ${esc(host)}. Es un mensaje automático: no respondas a él.</td></tr></table>
+</td></tr></table></body></html>`;
+  const text = `${titulo}\n\n${intro}\n\n    ${code}\n\nCaduca en ${CODE_MIN} minutos y solo sirve una vez.\n\n` +
+    `Por tu seguridad: nadie de ComidaCerca te pedirá este código. Si no lo has pedido tú, ignora este mensaje.\n\n— ComidaCerca · Comida rica, cerca de ti\n${WEB}\n`;
+  return { html, text, subject: nuevo ? `${code} es tu código para crear tu cuenta en ComidaCerca` : `${code} es tu código de ComidaCerca` };
+}
+function sendMail(to, code, nuevo) {
   return new Promise((ok, ko) => {
-    const subj = "=?UTF-8?B?" + Buffer.from(`${code} es tu código de ComidaCerca`).toString("base64") + "?=";
-    const html = `<div style="font-family:Arial,sans-serif;max-width:420px;margin:auto;padding:24px;color:#1d1a17">
-<p style="font-size:20px;font-weight:bold;color:#e8452c;margin:0 0 16px">ComidaCerca</p>
-<p>Tu código para entrar es:</p>
-<p style="font-size:34px;font-weight:bold;letter-spacing:8px;margin:12px 0">${code}</p>
-<p style="color:#6b625a">Caduca en ${CODE_MIN} minutos. Si no lo has pedido tú, ignora este correo.</p></div>`;
-    const text = `Tu código de ComidaCerca es ${code}\nCaduca en ${CODE_MIN} minutos. Si no lo has pedido tú, ignora este correo.`;
-    const b = "cc" + crypto.randomBytes(8).toString("hex");
-    const msg = [`From: ${MAIL_FROM}`, `To: ${to}`, `Subject: ${subj}`, "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${b}"`, "",
-      `--${b}`, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", Buffer.from(text).toString("base64"),
-      `--${b}`, "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", Buffer.from(html).toString("base64"), `--${b}--`, ""].join("\r\n");
+    const m = mailBody(code, nuevo);
+    const b64 = t => "=?UTF-8?B?" + Buffer.from(t).toString("base64") + "?=";
     const fromAddr = (MAIL_FROM.match(/<([^>]+)>/) || [, MAIL_FROM])[1];
+    const fromName = (MAIL_FROM.match(/^\s*"?([^"<]+?)"?\s*</) || [, ""])[1];
+    const dom = fromAddr.split("@")[1] || "comidacerca.com";
+    const b = "cc" + crypto.randomBytes(8).toString("hex");
+    const wrap = t => Buffer.from(t).toString("base64").replace(/.{76}/g, "$&\r\n");
+    const msg = [`From: ${fromName ? b64(fromName) + " " : ""}<${fromAddr}>`, `To: <${to}>`, `Subject: ${b64(m.subject)}`, `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
+      `Message-ID: <${Date.now().toString(36)}.${crypto.randomBytes(6).toString("hex")}@${dom}>`, "Auto-Submitted: auto-generated", "MIME-Version: 1.0",
+      `Content-Type: multipart/alternative; boundary="${b}"`, "",
+      `--${b}`, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(m.text),
+      `--${b}`, "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(m.html), `--${b}--`, ""].join("\r\n");
+    if (SMTP.host && SMTP.user && SMTP.pass)
+      return smtp().sendMail({ envelope: { from: fromAddr, to: [to] }, raw: msg }).then(() => ok(), e => ko(new Error("smtp " + (e.code || "") + " " + String(e.message).slice(0, 200))));
     const p = spawn(SENDMAIL, ["-t", "-i", "-f", fromAddr]);
-    let err = ""; p.stderr.on("data", d => (err += d));
+    let err = ""; p.stderr.on("data", d => (err += d)); p.stdout.on("data", d => (err += d));
     p.on("error", ko);
-    p.on("close", c => c === 0 ? ok() : ko(new Error("sendmail " + c + " " + err.slice(0, 200))));
+    p.on("close", c => c === 0 ? ok() : ko(new Error("sendmail " + c + " " + err.slice(0, 300))));
     p.stdin.end(msg);
   });
 }
@@ -115,7 +158,7 @@ async function requestCode(b, ip) {
   const r = await q("INSERT INTO verify_codes (dest, via, code_hash, ip, expires, created_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, UTC_TIMESTAMP())", [dest, via, sha(dest + ":" + code), ip, CODE_MIN]);
   try {
     if (DEV) console.log(`[DEV] código para ${dest}: ${code}`);
-    else if (via === "email") await sendMail(dest, code); else await sendSms(dest, code);
+    else if (via === "email") await sendMail(dest, code, !acc); else await sendSms(dest, code);
   } catch (e) {
     console.error(new Date().toISOString(), "envío de código:", e.message);
     await q("UPDATE verify_codes SET sent = 0, used = 1 WHERE id = ?", [r.insertId]);

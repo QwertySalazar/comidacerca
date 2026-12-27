@@ -155,7 +155,7 @@ async function catalog() {
       let cats = []; try { cats = JSON.parse(b.cats || "[]"); } catch (e) {}
       const rt = rate[b.id];
       return { id: "m" + b.id, bid: b.id, nombre: b.name, tipo: b.tipo, cat: cats.map(String), cover: b.cover, color: b.color, envio: +b.envio, minimo: +b.minimo, tiempo: [b.t_min, b.t_max], promo: b.promo, destacado: !!b.featured, rating: rt ? Math.round(rt.s / rt.n * 10) / 10 : null, opiniones: rt ? rt.n : 0,
-        platos: dishes.filter(d => d.brand_id === b.id).map(d => { let op = []; try { op = JSON.parse(d.options || "[]"); } catch (e) {} return { id: "d" + d.id, sec: d.section || "Carta", n: d.name, d: d.descr || "", p: +d.price, img: d.image, pop: !!d.popular, tag: d.tag, op }; }) };
+        platos: dishes.filter(d => d.brand_id === b.id).map(d => { let op = []; try { op = JSON.parse(d.options || "[]"); } catch (e) {} return { id: "d" + d.id, sec: d.section || "Carta", n: d.name, d: d.descr || "", p: bebPrice(d.section, d.price), img: d.image, pop: !!d.popular, tag: d.tag, op }; }) };
     }).filter(r => r.platos.length),
     categorias: cats.map(c => ({ id: String(c.id), n: c.name, img: c.image })),
     promos: promos.map(p => ({ t: p.title, s: p.subtitle, img: p.image, r: p.brand_id ? "m" + p.brand_id : null, c: p.color })),
@@ -167,6 +167,15 @@ async function catalog() {
 // "Lleva otro y ahorra": por cada 2 unidades del mismo plato, una sale con segunda_pct % de descuento (la más barata).
 // No aplica a bebidas, extras/salsas ni a platos 2x1. La misma regla está en app.js (segundaDesc).
 const RX_BEB = /bebida|refresco|cerveza|licor|vino/i;
+// Las bebidas nunca bajan de 1,99 € (al guardar en el panel, en la carta y al cobrar)
+const BEB_MIN = 1.99;
+const bebPrice = (sec, p) => (RX_BEB.test(sec || "") ? Math.max(BEB_MIN, +p) : +p);
+async function bebFloor() {
+  const low = await q("SELECT id, section FROM dishes WHERE price < ?", [BEB_MIN]);
+  const ids = low.filter(d => RX_BEB.test(d.section || "")).map(d => d.id);
+  if (ids.length) await q(`UPDATE dishes SET price = ? WHERE id IN (${ids.map(() => "?").join(",")})`, [BEB_MIN, ...ids]);
+  return ids.length;
+}
 function segundaDesc(lines, D, pct) {
   pct = Math.max(0, Math.min(90, +pct || 0)); if (!pct) return 0;
   const by = {};
@@ -215,7 +224,7 @@ async function createOrder(b, ip, cli) {
       if (g.tipo === "varios" && sel.length > g.max) throw bad(`«${d.name}»: máximo ${g.max} en ${g.t}`);
       sel.forEach(x => { picked.push({ n: x.n, p: +x.p || 0 }); extra += +x.p || 0; });
     });
-    const unit = r2(+d.price + extra);
+    const unit = r2(bebPrice(d.section, d.price) + extra);
     lines.push({ did: "d" + d.id, bid: d.brand_id, n: d.name, brand: d.bname, q: qty, opts: picked, note: str(it.note, 140, false, "Nota"), unit, t: r2(unit * qty) });
     sub += unit * qty;
   }
@@ -563,7 +572,7 @@ async function route(req, res) {
     return send(res, 200, await P.adminGet());
   }
   if (p === "/admin/upload" && M === "POST") { if (!["carta", "ofertas", "ajustes"].some(x => has(user, x))) throw new E(403, "Sin permiso"); return send(res, 200, { url: await upload(await body()) }); }
-  if (p === "/admin/demo" && M === "POST") { need(user, "ajustes"); return send(res, 200, await loadDemo()); }
+  if (p === "/admin/demo" && M === "POST") { need(user, "ajustes"); const r = await loadDemo(); await bebFloor(); return send(res, 200, r); }
 
   // Zonas
   if (seg[1] === "zones") {
@@ -628,8 +637,8 @@ async function route(req, res) {
       if (table === "dishes") { const bid = vals[cols.indexOf("brand_id")]; if (cols.includes("brand_id") && !(await one("SELECT id FROM brands WHERE id = ?", [bid]))) throw bad("Elige una marca"); }
       if (table === "brands" && cols.includes("t_min") && cols.includes("t_max") && vals[cols.indexOf("t_min")] > vals[cols.indexOf("t_max")]) throw bad("El tiempo mínimo no puede ser mayor que el máximo");
       try {
-        if (M === "POST") { const r = await q(`INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, vals); return send(res, 201, { id: r.insertId }); }
-        if (!id) throw bad("Falta el id"); if (cols.length) await q(`UPDATE ${table} SET ${cols.map(c => c + " = ?").join(", ")} WHERE id = ?`, [...vals, id]); return send(res, 200, { id });
+        if (M === "POST") { const r = await q(`INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`, vals); if (table === "dishes") await bebFloor(); return send(res, 201, { id: r.insertId }); }
+        if (!id) throw bad("Falta el id"); if (cols.length) await q(`UPDATE ${table} SET ${cols.map(c => c + " = ?").join(", ")} WHERE id = ?`, [...vals, id]); if (table === "dishes") await bebFloor(); return send(res, 200, { id });
       } catch (e) { if (e.code === "ER_DUP_ENTRY") throw bad("Ya existe uno igual"); throw e; }
     }
   }
@@ -646,7 +655,7 @@ async function ensureOwner() {
   await q("INSERT INTO users (username, name, pass, role, perms, is_owner, active, created_at) VALUES (?, ?, ?, 'Administrador', ?, 1, 1, UTC_TIMESTAMP())", [u.toLowerCase(), "Administrador", A.hash(pw), JSON.stringify(A.ALL)]);
   console.log("Cuenta de administrador creada:", u);
 }
-function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
+function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).then(bebFloor).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
 
 const server = http.createServer(async (req, res) => {
   try { await boot(); await route(req, res); }

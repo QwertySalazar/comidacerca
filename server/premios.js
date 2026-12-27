@@ -41,7 +41,7 @@ const rnd = n => Array.from(crypto.randomBytes(n), b => ALPH[b % ALPH.length]).j
 // Cupón personal de un solo uso
 async function issue(customerId, value, label, origin, min, days) {
   for (let i = 0; i < 5; i++) {
-    const code = (origin === "fidelidad" ? "PREMIO-" : origin === "amigo" ? "AMIGO-" : "BIENVENIDA-") + rnd(5);
+    const code = (origin === "fidelidad" ? "PREMIO-" : origin === "amigo" ? "AMIGO-" : origin === "regalo" ? "REGALO-" : "BIENVENIDA-") + rnd(5);
     try {
       await q("INSERT INTO coupons (code, kind, value, min, max_uses, uses, expires, active, customer_id, label, origin) VALUES (?, 'fijo', ?, ?, 1, 0, CURDATE() + INTERVAL ? DAY, 1, ?, ?, ?)",
         [code, value, min || 0, days, customerId, String(label).slice(0, 80), origin]);

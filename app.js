@@ -416,6 +416,7 @@
       <form id="coForm" class="f" novalidate>
         <div class="box"><h2><i>1</i>Entrega</h2><div class="f">
           <div class="row"><input name="nombre" placeholder="Nombre" autocomplete="name" value="${esc(me.nombre || "")}" required><input name="tel" placeholder="Teléfono" inputmode="tel" autocomplete="tel" value="${esc(me.tel || "")}" required></div>
+          <div class="my-cups" id="myAddrs"></div>
           <button type="button" class="locbtn" data-act="locate" data-to="co">📍 Usar mi ubicación actual</button>
           <input name="dir" placeholder="Calle y número" autocomplete="street-address" value="${esc(a.street || me.dir || "")}" required>
           <div class="addr-msg" id="coLoc"></div>
@@ -522,29 +523,188 @@
     } catch (e) { msg.className = "addr-msg no"; msg.textContent = e.message; }
     btn.disabled = false; btn.textContent = "Entrar";
   }
+  // ---------- Panel del cliente: inicio, pedidos, direcciones, premios y datos
+  const ACC_TABS = [["", "🏠", "Inicio"], ["pedidos", "🧾", "Pedidos"], ["direcciones", "📍", "Direcciones"], ["premios", "🎁", "Premios"], ["datos", "👤", "Mis datos"]];
+  const accTab = () => { const t = (location.hash.split("/")[2] || ""); return ACC_TABS.some(x => x[0] === t) ? t : ""; };
+  let ACC = null, ACC_ORD = { list: [], mas: false };
+  const fdate = (s, o = { dateStyle: "medium", timeStyle: "short" }) => s ? new Date(String(s).replace(" ", "T") + "Z").toLocaleString("es-ES", o) : "";
   function viewAccount() {
     if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>${CUENTA && CUENTA.rapido ? "Entra con tu nombre y tu móvil o correo. Sin contraseñas." : "Entra con tu móvil o tu correo. Te mandamos un código, sin contraseñas."}</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
-    const c = S.cli;
-    return `<div class="wrap acc-box"><h1>Hola, ${esc(c.nombre.split(" ")[0])} 👋</h1>
-      <div class="box"><h2>Tus datos</h2><form id="accF" class="f">
-        <input name="nombre" value="${esc(c.nombre)}" maxlength="80" placeholder="Nombre" aria-label="Nombre">
-        <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} ${CUENTA && CUENTA.rapido ? "" : "<small>(verificado)</small>"}</p>
-        <div><button class="btn dark">Guardar</button></div></form></div>
-      <div id="accPrem"></div>
-      <div class="box"><h2>Tus pedidos</h2><div id="accOrders"><p class="muted">Cargando…</p></div></div>
-      <button class="ghost" data-act="logout">Cerrar sesión</button></div>`;
+    const t = accTab();
+    return `<div class="wrap acc-box"><h1>Hola, ${esc(S.cli.nombre.split(" ")[0])} 👋</h1>
+      <nav class="acc-tabs" aria-label="Tu cuenta">${ACC_TABS.map(([k, i, n]) => `<a href="#/cuenta${k ? "/" + k : ""}" class="${t === k ? "on" : ""}">${i} ${n}</a>`).join("")}</nav>
+      <div id="accBody"><p class="muted">Cargando…</p></div></div>`;
   }
   const ST_TXT = { nuevo: "Recibido", en_cocina: "En cocina", preparando: "Preparando", listo: "Listo", en_camino: "En camino", entregado: "Entregado", cancelado: "Cancelado" };
+  const accFail = ex => { if (ex.status === 401) { setCli(null); route_(); toast("Tu sesión ha caducado. Entra de nuevo."); } else toast(ex.message); };
+  async function accLoad() {
+    const r = await api("GET", "/public/account/me");
+    setCli({ ...S.cli, ...r.cliente, ...(r.premios && r.premios.ref ? { ref: r.premios.ref.code } : {}) });
+    ACC = r; return r;
+  }
+  async function accOrders(more) {
+    const r = await api("GET", "/public/account/orders?offset=" + (more ? ACC_ORD.list.length : 0));
+    ACC_ORD = { list: more ? ACC_ORD.list.concat(r.pedidos) : r.pedidos, mas: r.mas };
+  }
   async function bindAccount() {
-    const f = $("#accF"); if (!f) return;
-    f.onsubmit = async e => { e.preventDefault(); try { const r = await api("PUT", "/public/account/me", { nombre: f.nombre.value.trim() }); setCli({ ...S.cli, ...r.cliente }); toast("✅ Guardado"); } catch (ex) { if (ex.status === 401) { setCli(null); route_(); } toast(ex.message); } };
+    const el = $("#accBody"); if (!el) return;
+    const t = accTab();
     try {
-      const r = await api("GET", "/public/account/me"); setCli({ ...S.cli, ...r.cliente, ...(r.premios && r.premios.ref ? { ref: r.premios.ref.code } : {}) });
-      const pe = $("#accPrem"); if (pe) pe.innerHTML = premiosAccHTML(r.premios);
-      const el = $("#accOrders"); if (!el) return;
-      el.innerHTML = r.pedidos.length ? r.pedidos.map(o => `<div class="acc-o"><div><b>Pedido ${esc(o.code)}</b><small>${esc(new Date(String(o.created_at).replace(" ", "T") + "Z").toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" }))} · ${esc(ST_TXT[o.status] || o.status)}</small></div><div><b>${eur(o.total)}</b> <button class="ghost" data-act="seeorder" data-t="${esc(o.token)}">Ver</button></div></div>`).join("")
-        : `<p class="muted">Aún no has hecho pedidos con tu cuenta.</p><a class="btn" href="#/">Pedir ahora</a>`;
-    } catch (ex) { if (ex.status === 401) { setCli(null); route_(); toast("Tu sesión ha caducado. Entra de nuevo."); } }
+      await accLoad();
+      if (t === "" || t === "pedidos") await accOrders();
+      if ($("#accBody") !== el || accTab() !== t) return; // cambió de pestaña mientras cargaba
+      el.innerHTML = t === "pedidos" ? accPedidosHTML() : t === "direcciones" ? accDirHTML() : t === "premios" ? accPremHTML() : t === "datos" ? accDatosHTML() : accInicioHTML();
+      if (t === "datos") bindDatos();
+      if (t === "direcciones") bindDir();
+    } catch (ex) { accFail(ex); }
+  }
+  const unverNote = () => ACC && ACC.perfil && !ACC.perfil.verificado ? `<p class="acc-note">ℹ️ Has entrado sin código, así que aquí solo ves lo que has hecho desde que entraste.</p>` : "";
+  function accInicioHTML() {
+    const r = ACC, s = r.resumen, f = r.premios && r.premios.fid, last = ACC_ORD.list.find(o => o.status === "entregado");
+    return `${unverNote()}<div class="acc-kpis"><div><small>Pedidos</small><b>${s.pedidos}</b></div><div><small>Gastado</small><b>${eur(s.gastado)}</b></div>${f ? `<div><small>Sellos ⭐</small><b>${f.llevas}/${f.n}</b></div>` : `<div><small>Regalos</small><b>${r.premios ? r.premios.cupones.length : 0}</b></div>`}</div>
+      ${r.activos.length ? `<div class="box acc-live"><h2>🛵 Pedido en curso</h2>${r.activos.map(o => `<div class="acc-o"><div><b>Pedido ${esc(o.code)}</b><small>${esc(ST_TXT[o.status] || o.status)} · ${esc(fdate(o.created_at, { timeStyle: "short" }))}</small></div><button class="btn" data-act="seeorder" data-t="${esc(o.token)}">Seguir</button></div>`).join("")}</div>` : ""}
+      ${r.premios && r.premios.cupones.length ? `<div class="box prem-box"><h2>🎁 Tienes ${r.premios.cupones.length} regalo${r.premios.cupones.length > 1 ? "s" : ""}</h2><p class="muted" style="margin:0 0 8px">${r.premios.cupones.map(c => `${esc(c.txt)} (−${eur(c.value)})`).join(" · ")}</p><a class="btn" href="#/cuenta/premios">Ver mis regalos</a></div>` : ""}
+      ${last ? `<div class="box"><h2>🔁 ¿Lo de siempre?</h2><p class="muted" style="margin:0 0 10px">${last.lines.map(l => `${l.q}× ${esc(l.n)}`).join(", ")} · ${eur(last.total)}</p><button class="btn" data-act="accrep" data-c="${esc(last.code)}">Repetir pedido</button></div>` : ""}
+      ${s.favoritos.length ? `<div class="box"><h2>❤️ Lo que más pides</h2>${s.favoritos.map(x => `<div class="acc-o"><div><b>${esc(x.n)}</b></div><small class="muted">${x.v} ${x.v === 1 ? "vez" : "veces"}</small></div>`).join("")}</div>` : ""}
+      ${!s.pedidos ? `<div class="box"><h2>Tu primer pedido</h2><p class="muted">Cuando pidas, aquí verás tus pedidos, tus direcciones y tus premios.</p><a class="btn" href="#/">Pedir ahora</a></div>` : ""}
+      <div class="acc-links"><a href="#/cuenta/pedidos">🧾 Mis pedidos</a><a href="#/cuenta/direcciones">📍 Mis direcciones${r.direcciones.length ? ` (${r.direcciones.length})` : ""}</a><a href="#/cuenta/datos">👤 Mis datos</a></div>`;
+  }
+  function accOrderHTML(o) {
+    const canRate = o.status === "entregado" && !o.rating;
+    return `<details class="acc-ord"><summary><div><b>Pedido ${esc(o.code)}</b><small>${esc(fdate(o.created_at))}${o.cocina ? " · " + esc(o.cocina) : ""}</small></div><div class="r"><b>${eur(o.total)}</b><span class="st st-${o.status}">${esc(ST_TXT[o.status] || o.status)}</span></div></summary>
+      <div class="acc-ord-b">
+        ${o.lines.map(l => `<div class="ln"><span>${l.q}× ${esc(l.n)}${l.opts.length ? `<small>${l.opts.map(x => esc(x.n)).join(" · ")}</small>` : ""}${l.note ? `<small>📝 ${esc(l.note)}</small>` : ""}</span><span>${eur(l.t)}</span></div>`).join("")}
+        <div class="ln mut"><span>Productos</span><span>${eur(o.subtotal)}</span></div>
+        <div class="ln mut"><span>Envío</span><span>${o.delivery ? eur(o.delivery) : "Gratis"}</span></div>
+        ${o.service ? `<div class="ln mut"><span>Gastos de gestión</span><span>${eur(o.service)}</span></div>` : ""}
+        ${o.discount ? `<div class="ln mut"><span>Descuento${o.coupon ? " · " + esc(o.coupon) : ""}</span><span>−${eur(o.discount)}</span></div>` : ""}
+        ${o.tip ? `<div class="ln mut"><span>Propina</span><span>${eur(o.tip)}</span></div>` : ""}
+        <div class="ln tot"><span>Total · ${esc(o.pago)}</span><span>${eur(o.total)}</span></div>
+        <p class="muted" style="margin:8px 0 0">📍 ${esc(o.dir)}, ${esc(o.cp)} ${esc(o.muni || "")}</p>
+        ${o.cancel_reason ? `<p class="acc-note">Cancelado: ${esc(o.cancel_reason)}</p>` : ""}
+        ${o.rating ? `<p class="muted" style="margin:6px 0 0">Tu valoración: <span class="gold">${"★".repeat(o.rating)}${"☆".repeat(5 - o.rating)}</span></p>` : ""}
+        ${canRate ? `<div class="acc-rate"><span>¿Qué tal estuvo?</span>${[1, 2, 3, 4, 5].map(n => `<button data-act="accrate" data-t="${esc(o.token)}" data-v="${n}" aria-label="${n} estrellas">★</button>`).join("")}</div>` : ""}
+        <div class="acc-acts">${o.status !== "cancelado" ? `<button class="ghost" data-act="seeorder" data-t="${esc(o.token)}">${["entregado"].includes(o.status) ? "Ver detalle" : "🛵 Seguir"}</button>` : ""}<button class="btn" data-act="accrep" data-c="${esc(o.code)}">🔁 Repetir</button></div>
+      </div></details>`;
+  }
+  function accPedidosHTML() {
+    const L = ACC_ORD.list;
+    return `${unverNote()}<div class="box"><h2>Tus pedidos</h2>${L.length ? L.map(accOrderHTML).join("") + (ACC_ORD.mas ? `<div style="text-align:center;margin-top:12px"><button class="ghost" data-act="accmore">Ver más pedidos</button></div>` : "")
+      : `<p class="muted">Aún no has hecho pedidos con tu cuenta.</p><a class="btn" href="#/">Pedir ahora</a>`}</div>`;
+  }
+  // Repetir: vuelve a meter los platos que siguen en la carta, con el precio de hoy
+  function accRepeat(code) {
+    const o = ACC_ORD.list.find(x => x.code === code); if (!o) return;
+    let n = 0, miss = 0;
+    o.lines.forEach(l => {
+      const D = DISH[l.did]; if (!D) { miss++; return; }
+      const groups = D.d.op || [];
+      const opts = (l.opts || []).map(x => { for (const g of groups) { const it = (g.items || []).find(i => i.n === x.n); if (it) return { n: it.n, p: +it.p || 0 }; } return null; }).filter(Boolean);
+      addLine(l.did, opts, l.note || "", l.q, true); n++;
+    });
+    if (!n) return toast("Esos platos ya no están en la carta");
+    toast(miss ? `✅ Añadido. ${miss} plato${miss > 1 ? "s ya no están" : " ya no está"} en la carta.` : "✅ Pedido añadido a tu cesta");
+    location.hash = "#/pedido";
+  }
+  function accDirHTML() {
+    const A = ACC.direcciones;
+    return `${unverNote()}<div class="box"><h2>Tus direcciones</h2>
+      ${A.length ? A.map(a => `<div class="acc-o"><div><b>${a.def ? "⭐ " : ""}${esc(a.label || (a.def ? "Principal" : "Dirección"))}</b><small>${esc(a.dir)}${a.piso ? ", " + esc(a.piso) : ""} · ${esc(a.cp)}${zonaDe(a.cp) ? " " + esc(zonaDe(a.cp).muni || "") : ""}</small>${a.notas ? `<small>📝 ${esc(a.notas)}</small>` : ""}</div>
+        <div class="acc-acts"><button class="btn" data-act="addruse" data-id="${a.id}">Usar</button><button class="ghost" data-act="addredit" data-id="${a.id}" aria-label="Editar">✏️</button></div></div>`).join("")
+        : `<p class="muted">Las direcciones de tus pedidos se guardan solas. También puedes añadir una.</p>`}
+      <div style="margin-top:12px"><button class="ghost" data-act="addredit" data-id="">➕ Añadir dirección</button></div></div>
+      <div class="box" id="addrEd" hidden></div>`;
+  }
+  function addrEditor(a) {
+    const e = $("#addrEd"); if (!e) return;
+    a = a || { label: "", dir: "", piso: "", cp: S.addr ? S.addr.cp : "", notas: "", def: !ACC.direcciones.length };
+    e.hidden = false;
+    e.innerHTML = `<h2>${a.id ? "Editar dirección" : "Nueva dirección"}</h2><form class="f" id="addrF">
+      <input name="label" placeholder="Nombre (Casa, Trabajo…)" maxlength="30" value="${esc(a.label)}">
+      <input name="dir" placeholder="Calle y número" maxlength="200" value="${esc(a.dir)}" required autocomplete="street-address">
+      <div class="row"><input name="piso" placeholder="Piso, puerta" maxlength="80" value="${esc(a.piso)}"><input name="cp" placeholder="Código postal" inputmode="numeric" maxlength="5" value="${esc(a.cp)}" required></div>
+      <input name="notas" placeholder="Indicaciones (timbre, portal…)" maxlength="200" value="${esc(a.notas)}">
+      <label class="acc-chk"><input type="checkbox" name="def" ${a.def ? "checked" : ""}> Usar como principal</label>
+      <div class="addr-msg" id="addrMsg"></div>
+      <div class="acc-acts">${a.id ? `<button type="button" class="ghost danger" data-act="addrdel" data-id="${a.id}">Borrar</button>` : ""}<button type="button" class="ghost" data-act="addrclose">Cancelar</button><button class="btn dark">Guardar</button></div></form>`;
+    e.scrollIntoView({ behavior: "smooth", block: "center" });
+    $("#addrF").onsubmit = async ev => {
+      ev.preventDefault(); const f = ev.target, m = $("#addrMsg");
+      const cp = f.cp.value.trim();
+      if (!/^\d{5}$/.test(cp)) { m.className = "addr-msg no"; m.textContent = "El código postal tiene 5 números"; return; }
+      const b = { label: f.label.value.trim(), dir: f.dir.value.trim(), piso: f.piso.value.trim(), cp, notas: f.notas.value.trim(), def: f.def.checked };
+      try { await api(a.id ? "PUT" : "POST", "/public/account/addresses" + (a.id ? "/" + a.id : ""), b); toast(zonaDe(cp) ? "✅ Dirección guardada" : `✅ Guardada. Ojo: aún no repartimos en el ${cp}.`); bindAccount(); }
+      catch (ex) { m.className = "addr-msg no"; m.textContent = ex.message; if (ex.status === 401) accFail(ex); }
+    };
+  }
+  function bindDir() {}
+  function useAddress(a) {
+    const me = load("cc_me", {}); save("cc_me", { ...me, dir: a.dir, piso: a.piso, notas: a.notas });
+    setAddr(a.cp, a.dir);
+    if (!zonaDe(a.cp)) return toast(`Aún no repartimos en el ${a.cp}`);
+    toast("📍 Entregaremos en " + a.dir);
+    location.hash = S.cart.length ? "#/pedido" : "#/";
+  }
+  function accPremHTML() {
+    const P = ACC.premios;
+    const h = premiosAccHTML(P);
+    return h.trim() ? h : `<div class="box"><h2>Premios</h2><p class="muted">Ahora mismo no hay premios activos. ¡Vuelve pronto!</p></div>`;
+  }
+  function accDatosHTML() {
+    const c = S.cli, v = ACC.perfil.verificado;
+    return `<div class="box"><h2>Tus datos</h2><form id="accF" class="f">
+        <label class="l">Nombre</label><input name="nombre" value="${esc(c.nombre)}" maxlength="80" placeholder="Nombre" aria-label="Nombre">
+        <p class="muted" style="margin:0">${c.tel ? `📱 ${esc(c.tel)}` : ""}${c.tel && c.email ? " · " : ""}${c.email ? `✉️ ${esc(c.email)}` : ""} ${v ? "<small>(verificado)</small>" : ""}</p>
+        <label class="acc-chk"><input type="checkbox" name="promo_ok" ${ACC.perfil.promo_ok ? "checked" : ""}> Quiero recibir ofertas y novedades</label>
+        <div><button class="btn dark">Guardar</button></div></form>
+        <p class="muted" style="margin:10px 0 0;font-size:.85rem">Cliente desde ${esc(fdate(ACC.perfil.desde, { dateStyle: "long" }))}. ¿Quieres cambiar tu móvil o correo? Escríbenos y lo cambiamos.</p></div>
+      <div class="box"><h2>Privacidad y seguridad</h2>
+        ${v ? `<div class="acc-o"><div><b>Descargar mis datos</b><small>Tu cuenta, direcciones y pedidos en un archivo.</small></div><button class="ghost" data-act="accexport">Descargar</button></div>
+        <div class="acc-o"><div><b>Cerrar sesión en todos los dispositivos</b><small>Por si entraste en un móvil que no es tuyo.</small></div><button class="ghost" data-act="acclogoutall">Cerrar todas</button></div>
+        <div class="acc-o"><div><b>Borrar mi cuenta</b><small>Se borran tus datos, direcciones y regalos. No se puede deshacer.</small></div><button class="ghost danger" data-act="accdelete">Borrar</button></div>`
+        : `<p class="muted" style="margin:0">Para descargar tus datos o borrar tu cuenta, entra con el código que te mandamos.</p>`}
+        <p class="muted" style="margin:10px 0 0;font-size:.85rem"><a href="#/privacidad">Política de privacidad</a></p></div>
+      <button class="ghost" data-act="logout">Cerrar sesión</button>`;
+  }
+  function bindDatos() {
+    const f = $("#accF"); if (!f) return;
+    f.onsubmit = async e => {
+      e.preventDefault();
+      try { const r = await api("PUT", "/public/account/prefs", { nombre: f.nombre.value.trim(), promo_ok: f.promo_ok.checked }); setCli({ ...S.cli, ...r.cliente }); ACC.perfil.promo_ok = r.promo_ok; toast("✅ Guardado"); $(".acc-box h1").textContent = `Hola, ${S.cli.nombre.split(" ")[0]} 👋`; }
+      catch (ex) { accFail(ex); }
+    };
+  }
+  async function accAction(a, t) {
+    try {
+      if (a === "accrep") accRepeat(t.dataset.c);
+      else if (a === "accmore") { t.disabled = true; await accOrders(true); $("#accBody").innerHTML = accPedidosHTML(); }
+      else if (a === "accrate") {
+        const v = +t.dataset.v; const r = await api("POST", `/public/orders/${t.dataset.t}/rate`, { stars: v });
+        const o = ACC_ORD.list.find(x => x.token === t.dataset.t); if (o) o.rating = v;
+        toast(r.premio && r.premio.nuevo ? `🎉 ¡Premio conseguido: ${r.premio.txt}!` : "⭐ ¡Gracias por tu valoración!");
+        const d = t.closest("details"); if (d && o) { d.outerHTML = accOrderHTML(o); }
+      }
+      else if (a === "addredit") addrEditor(t.dataset.id ? ACC.direcciones.find(x => String(x.id) === t.dataset.id) : null);
+      else if (a === "addrclose") { const e = $("#addrEd"); if (e) { e.hidden = true; e.innerHTML = ""; } }
+      else if (a === "addrdel") { if (!confirm("¿Borrar esta dirección?")) return; await api("DELETE", "/public/account/addresses/" + t.dataset.id); toast("Dirección borrada"); bindAccount(); }
+      else if (a === "addrpick") {
+        const x = ACC && ACC.direcciones.find(d => String(d.id) === t.dataset.id), f = $("#coForm"); if (!x || !f) return;
+        f.dir.value = x.dir; f.piso.value = x.piso; f.cp.value = x.cp; if (x.notas && !f.notas.value) f.notas.value = x.notas;
+        setAddr(x.cp, x.dir); const sm = $("#coSum"); if (sm) sm.innerHTML = summaryHTML();
+        $$("#myAddrs .chip").forEach(c => c.classList.toggle("on", c === t)); if (!zonaDe(x.cp)) toast(`Aún no repartimos en el ${x.cp}`);
+      }
+      else if (a === "addruse") { const x = ACC.direcciones.find(d => String(d.id) === t.dataset.id); if (x) useAddress(x); }
+      else if (a === "accexport") {
+        const r = await api("GET", "/public/account/export");
+        const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+        const l = document.createElement("a"); l.href = url; l.download = "mis-datos-comidacerca.json"; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }
+      else if (a === "acclogoutall") { if (!confirm("Se cerrará tu sesión en todos los dispositivos, también en este. ¿Seguimos?")) return; await api("POST", "/public/account/logout-all"); setCli(null); toast("Sesiones cerradas"); location.hash = "#/"; }
+      else if (a === "accdelete") {
+        if (!confirm("¿Seguro que quieres borrar tu cuenta? Perderás tus sellos, regalos y direcciones. No se puede deshacer.")) return;
+        await api("POST", "/public/account/delete"); setCli(null); save("cc_me", {}); toast("Tu cuenta se ha borrado"); location.hash = "#/";
+      }
+    } catch (ex) { accFail(ex); }
   }
   async function seeOrder(token) {
     try {
@@ -614,6 +774,8 @@
     try {
       const r = await api("GET", "/public/account/me"); const cs = (r.premios && r.premios.cupones) || [];
       if (r.premios && r.premios.ref) setCli({ ...S.cli, ref: r.premios.ref.code });
+      ACC = r; const ad = $("#myAddrs");
+      if (ad && r.direcciones && r.direcciones.length) ad.innerHTML = r.direcciones.slice(0, 4).map(a => `<button type="button" class="chip" data-act="addrpick" data-id="${a.id}">${a.def ? "⭐" : "📍"} ${esc(a.label || a.dir)}</button>`).join("");
       el.innerHTML = cs.filter(c => c.code !== S.coupon).map(c => `<button type="button" class="chip gift" data-act="usecup" data-c="${esc(c.code)}">🎁 ${esc(c.txt)} · −${eur(c.value)}</button>`).join("");
     } catch (e) {}
   }
@@ -1015,6 +1177,7 @@
     else if (a === "share") shareRef();
     else if (a === "usecup") applyCup(t.dataset.c);
     else if (a === "seeorder") seeOrder(t.dataset.t);
+    else if (/^(acc|addr)/.test(a)) accAction(a, t);
     else if (a === "logout") { api("POST", "/public/account/logout").catch(() => {}); setCli(null); toast("Has cerrado sesión"); location.hash = "#/"; }
     else if (a === "soon") toast("📩 Pronto abriremos el formulario. ¡Gracias por tu interés!");
   });

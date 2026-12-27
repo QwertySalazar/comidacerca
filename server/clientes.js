@@ -257,4 +257,4 @@ async function fromToken(token) {
 }
 async function logout(token) { if (token && /^[a-f0-9]{64}$/.test(token)) await q("DELETE FROM customer_sessions WHERE token_hash = ?", [sha(token)]); }
 
-module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub };
+module.exports = { E, init, channels, requestCode, verifyCode, quick, fromToken, logout, pub, normDest };

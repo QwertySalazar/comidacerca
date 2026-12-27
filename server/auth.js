@@ -10,6 +10,7 @@ const PERMS = {
   carta: "Carta: marcas, platos y categorías",
   cocinas: "Cocinas y zonas de reparto",
   ofertas: "Ofertas y cupones",
+  clientes: "Clientes: ver perfiles, pedidos y hacer regalos",
   informes: "Ver ventas e informes",
   usuarios: "Usuarios y permisos",
   ajustes: "Ajustes de la tienda"

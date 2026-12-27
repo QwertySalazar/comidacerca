@@ -9,6 +9,7 @@ const A = require("./auth");
 const C = require("./clientes");
 const P = require("./premios");
 const PU = require("./puente"); // puente temporal con Control Delivery
+const PF = require("./perfiles"); // perfil de clientes (su panel y la ficha en el panel de gestión)
 const { q, one } = db;
 
 const BASE = (process.env.BASE_PATH || "/comidacerca/api").replace(/\/$/, "");
@@ -266,6 +267,7 @@ async function createOrder(b, ip, cli) {
   if (cup) await q("UPDATE coupons SET uses = uses + 1 WHERE code = ?", [cup.code]);
   recent.push(Date.now()); orderLimit.set(ip, recent);
   PU.onCreated(r.insertId);
+  if (cli) PF.rememberAddress(cli.id, address, floor, cp);
   return { token, code: orderCode(r.insertId), total };
 }
 async function publicOrder(token) {
@@ -487,7 +489,22 @@ async function route(req, res) {
     if (M === "PUT") { const b = await body(); const n = str(b.nombre, 80, true, "Nombre"); await q("UPDATE customers SET name = ? WHERE id = ?", [n, cli.id]); cli.name = n; }
     // Sesión sin código (registro rápido): solo los pedidos hechos desde que entró
     const os = await q(`SELECT id, token, status, total, created_at FROM orders WHERE customer_id = ? ${cli.s_verified ? "" : "AND created_at >= ?"} ORDER BY id DESC LIMIT 15`, cli.s_verified ? [cli.id] : [cli.id, cli.s_created]);
-    return send(res, 200, { cliente: C.pub(cli), premios: await P.status(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })) });
+    return send(res, 200, { cliente: C.pub(cli), premios: await P.status(cli), pedidos: os.map(o => ({ code: orderCode(o.id), token: o.token, status: o.status, total: +o.total, created_at: o.created_at })), ...(await PF.meExtra(cli)) });
+  }
+  // Panel del cliente: historial, direcciones, preferencias y privacidad
+  if (seg[0] === "public" && seg[1] === "account" && ["orders", "addresses", "prefs", "export", "delete", "logout-all"].includes(seg[2])) {
+    const cli = await C.fromToken(clientToken(req)); if (!cli) throw new E(401, "Entra de nuevo");
+    if (seg[2] === "orders" && M === "GET") return send(res, 200, await PF.orders(cli, u.searchParams.get("offset")));
+    if (seg[2] === "prefs" && M === "PUT") { await PF.updateMe(cli, await body()); return send(res, 200, { cliente: C.pub(cli), promo_ok: !!cli.promo_ok }); }
+    if (seg[2] === "addresses") {
+      const id = parseInt(seg[3]) || null;
+      if (M === "POST" && !id) return send(res, 201, { id: await PF.addrSave(cli, null, await body()) });
+      if (M === "PUT" && id) return send(res, 200, { id: await PF.addrSave(cli, id, await body()) });
+      if (M === "DELETE" && id) { await PF.addrDelete(cli, id); return send(res, 200, { ok: true }); }
+    }
+    if (seg[2] === "export" && M === "GET") return send(res, 200, await PF.exportData(cli));
+    if (seg[2] === "delete" && M === "POST") { await PF.deleteMe(cli); return send(res, 200, { ok: true }); }
+    if (seg[2] === "logout-all" && M === "POST") { await PF.logoutAll(cli); return send(res, 200, { ok: true }); }
   }
   if (seg[0] === "public" && seg[1] === "orders" && seg[2] && M === "GET" && !seg[3]) return send(res, 200, await publicOrder(seg[2]));
   if (seg[0] === "public" && seg[1] === "orders" && seg[3] === "rate" && M === "POST") {
@@ -618,6 +635,19 @@ async function route(req, res) {
     if (M === "PUT") { const b = await body(); await q("UPDATE zones SET muni = ?, kitchen_id = ?, active = ?, lat = ?, lon = ?" + (b.envio !== undefined ? ", envio = ?" : "") + " WHERE cp = ?", [str(b.muni, 120, false, "Municipio"), b.kitchen_id ? parseInt(b.kitchen_id) : null, bool(b.active ?? 1), num(b.lat, "Latitud", { nullable: true }), num(b.lon, "Longitud", { nullable: true }), ...(b.envio !== undefined ? [num(b.envio, "Envío", { min: 0, max: 99, nullable: true })] : []), cp]); return send(res, 200, { ok: true }); }
     if (M === "DELETE") { await q("DELETE FROM zones WHERE cp = ?", [cp]); return send(res, 200, { ok: true }); }
   }
+  // Clientes (perfiles)
+  if (seg[1] === "customers") {
+    need(user, "clientes");
+    const id = parseInt(seg[2]) || null;
+    if (M === "GET" && !id) return send(res, 200, await PF.adminList(u.searchParams));
+    if (!id) throw new E(404, "No existe");
+    if (M === "GET" && !seg[3]) return send(res, 200, await PF.adminGet(id));
+    if (M === "PUT" && !seg[3]) { await PF.adminUpdate(id, await body()); return send(res, 200, await PF.adminGet(id)); }
+    if (M === "DELETE" && !seg[3]) { await PF.adminDelete(id); return send(res, 200, { ok: true }); }
+    if (seg[3] === "gift" && M === "POST") { need(user, "ofertas"); return send(res, 201, await PF.adminGift(id, await body())); }
+    if (seg[3] === "coupon" && M === "POST") { const b = await body(); await PF.adminCoupon(id, b.code, bool(b.active)); return send(res, 200, { ok: true }); }
+    if (seg[3] === "logout" && M === "POST") { await PF.adminLogout(id); return send(res, 200, { ok: true }); }
+  }
   // Usuarios
   if (seg[1] === "users") {
     need(user, "usuarios");
@@ -669,7 +699,7 @@ async function ensureOwner() {
   await q("INSERT INTO users (username, name, pass, role, perms, is_owner, active, created_at) VALUES (?, ?, ?, 'Administrador', ?, 1, 1, UTC_TIMESTAMP())", [u.toLowerCase(), "Administrador", A.hash(pw), JSON.stringify(A.ALL)]);
   console.log("Cuenta de administrador creada:", u);
 }
-function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(ensureOwner).then(bebFloor).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
+function boot() { if (!ready) ready = db.init().then(C.init).then(P.init).then(() => PF.init({ orderCode, parseItems, PAYS, str, num, bool, bad, E, normDest: C.normDest, issue: P.issue })).then(ensureOwner).then(bebFloor).then(() => PU.init({ db, onDelivered: P.onDelivered })).catch(e => { ready = null; throw e; }); return ready; }
 
 // comidacerca.com usa esta misma API (una sola copia del Node y del puente): se permite su origen
 const CORS_OK = new Set(["https://comidacerca.com", "https://www.comidacerca.com"]);
@@ -678,7 +708,7 @@ const server = http.createServer(async (req, res) => {
   if (origin && CORS_OK.has(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization"); res.setHeader("Access-Control-Max-Age", "600");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cliente"); res.setHeader("Access-Control-Max-Age", "600");
     if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
   }
   try { await boot(); await route(req, res); }

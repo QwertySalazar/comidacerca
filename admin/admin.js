@@ -17,9 +17,9 @@
   const FLOW = ["nuevo", "en_cocina", "preparando", "listo", "en_camino", "entregado"];
   const NEXT_TXT = { en_cocina: "✅ Aceptar (a cocina)", preparando: "👩‍🍳 Empezar a preparar", listo: "🛍️ Marcar listo", en_camino: "🛵 Sale a repartir", entregado: "🎉 Entregado" };
   const ROLES = {
-    "Administrador": ["pedidos", "reparto", "carta", "cocinas", "ofertas", "informes", "usuarios", "ajustes"],
-    "Encargado": ["pedidos", "carta", "cocinas", "ofertas", "informes"],
-    "Central": ["pedidos", "informes"],
+    "Administrador": ["pedidos", "reparto", "carta", "cocinas", "ofertas", "clientes", "informes", "usuarios", "ajustes"],
+    "Encargado": ["pedidos", "carta", "cocinas", "ofertas", "clientes", "informes"],
+    "Central": ["pedidos", "clientes", "informes"],
     "Cocina": ["cocina"],
     "Repartidor": ["reparto"]
   };
@@ -66,6 +66,7 @@
     { id: "carta", i: "🍔", n: "Carta", ok: () => can("carta") },
     { id: "categorias", i: "🏷️", n: "Categorías", ok: () => can("carta") },
     { id: "ofertas", i: "🎁", n: "Ofertas y cupones", ok: () => can("ofertas") },
+    { id: "clientes", i: "🙋", n: "Clientes", ok: () => can("clientes") },
     { sep: true },
     { id: "cocinas", i: "🏠", n: "Cocinas", ok: () => can("cocinas") },
     { id: "zonas", i: "📍", n: "Zonas de reparto", ok: () => can("cocinas") },
@@ -249,7 +250,7 @@
     const maps = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(`${o.address}, ${o.cp} ${o.muni}`);
     return `<div class="oc ${o.status === "nuevo" ? "new" : ""}">
       <div class="oc-h"><b>${o.code}</b><span class="pill st-${o.status}">${ST[o.status]}</span><span class="ago" title="${dmy(o.created_at)}">${ago(o.created_at)}</span></div>
-      <div class="who"><b>${esc(o.customer)}</b> · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br><a href="${maps}" target="_blank" rel="noopener">📍 ${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""} · ${esc(o.cp)} ${esc(o.muni)}</a></div>
+      <div class="who"><b>${esc(o.customer)}</b>${o.customer_id && can("clientes") ? ` <a href="#/clientes/${o.customer_id}" title="Ver ficha del cliente">👤</a>` : ""} · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br><a href="${maps}" target="_blank" rel="noopener">📍 ${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""} · ${esc(o.cp)} ${esc(o.muni)}</a></div>
       ${o.notes ? `<div class="note">📝 ${esc(o.notes)}</div>` : ""}
       <ul>${o.items.map(l => `<li><b>${l.q}×</b><span>${esc(l.n)} <small class="brand">${esc(l.brand || "")}</small>${l.opts && l.opts.length ? `<small>${l.opts.map(x => esc(x.n)).join(" · ")}</small>` : ""}${l.note ? `<small>📝 ${esc(l.note)}</small>` : ""}</span><span>${eur(l.t)}</span></li>`).join("")}</ul>
       <div class="tot"><span>Total · ${esc(o.pay_label)}${o.change_for ? ` (paga con ${esc(o.change_for)})` : ""}</span><span>${eur(o.total)}</span></div>
@@ -501,6 +502,98 @@
   };
 
   // ----- Usuarios
+  // ----- Clientes (perfiles)
+  let cQ = "", cF = "", cSort = "recientes";
+  const ORIG = { fidelidad: "⭐ Fidelidad", amigo: "🍟 Por invitar", bienvenida: "🎁 Bienvenida", regalo: "💝 Regalo del local" };
+  const telTxt = t => t ? String(t).replace(/^\+34/, "") : "";
+  VIEWS.clientes = async arg => { if (arg) return clientView(parseInt(arg)); return clientList(); };
+  async function clientList() {
+    $("#view").innerHTML = `<div class="grid g4" id="cTot"></div>
+      <div class="toolbar" style="margin-top:16px"><input type="search" id="cQ" placeholder="Buscar nombre, móvil, correo o código" value="${esc(cQ)}">
+        <select id="cF" style="width:auto">${[["", "Todos"], ["con", "Con pedidos"], ["sin", "Sin pedidos"], ["promo", "Aceptan ofertas"], ["off", "Desactivados"]].map(([k, n]) => `<option value="${k}" ${cF === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <select id="cSort" style="width:auto">${[["recientes", "Más nuevos"], ["ultimo", "Último pedido"], ["pedidos", "Más pedidos"], ["gastado", "Más gastado"], ["nombre", "Nombre"]].map(([k, n]) => `<option value="${k}" ${cSort === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <span class="grow"></span><span class="muted small" id="cN"></span></div><div id="cList"><p class="muted">Cargando…</p></div>`;
+    const load = async () => {
+      const r = await api("GET", "/admin/customers?" + new URLSearchParams({ q: cQ, f: cF, sort: cSort }));
+      const t = r.totales;
+      $("#cTot").innerHTML = `<div class="kpi"><small>Clientes con cuenta</small><b>${t.clientes}</b><small>${t.nuevos30} nuevos en 30 días</small></div>
+        <div class="kpi"><small>Han comprado</small><b>${t.compran}</b><small>${t.clientes ? Math.round(t.compran / t.clientes * 100) : 0} % de las cuentas</small></div>
+        <div class="kpi"><small>Ticket medio</small><b>${eur(t.ticket)}</b><small>pedidos entregados con cuenta</small></div>
+        <div class="kpi"><small>Aceptan ofertas</small><b>${t.promo}</b><small>${t.desactivados} desactivados</small></div>`;
+      $("#cN").textContent = r.clientes.length + (r.clientes.length === 500 ? "+ (afina la búsqueda)" : "") + " clientes";
+      $("#cList").innerHTML = r.clientes.length ? `<table class="t"><thead><tr><th>Cliente</th><th class="hide-s">Contacto</th><th>Pedidos</th><th>Gastado</th><th class="hide-s">Último pedido</th><th class="hide-s">Alta</th></tr></thead><tbody>
+        ${r.clientes.map(c => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.name || "Sin nombre")}</b> ${c.active ? "" : '<span class="pill off">Desactivado</span>'}${c.has_note ? ' <span title="Tiene notas">📝</span>' : ""}${c.promo_ok ? ' <span title="Acepta ofertas">📣</span>' : ""}</td>
+          <td class="hide-s small">${c.phone ? "📱 " + esc(telTxt(c.phone)) : ""}${c.phone && c.email ? "<br>" : ""}${c.email ? "✉️ " + esc(c.email) : ""}</td>
+          <td><b>${c.n}</b>${c.n !== c.ent ? ` <small class="muted">(${c.ent} entr.)</small>` : ""}</td><td>${eur(c.gastado)}</td>
+          <td class="hide-s">${c.ultimo ? ago(c.ultimo) : '<span class="muted">—</span>'}</td><td class="hide-s small">${dmy(c.created_at)}</td></tr>`).join("")}</tbody></table>`
+        : `<div class="empty"><div class="e">🙋</div>${cQ || cF ? "No hay clientes con ese filtro." : "Aún no hay clientes con cuenta. Aparecerán aquí cuando se registren en la web."}</div>`;
+    };
+    let qT; $("#cQ").oninput = e => { clearTimeout(qT); qT = setTimeout(() => { cQ = e.target.value.trim(); load().catch(fail); }, 300); };
+    $("#cF").onchange = e => { cF = e.target.value; load().catch(fail); };
+    $("#cSort").onchange = e => { cSort = e.target.value; load().catch(fail); };
+    $("#cList").onclick = e => { const tr = e.target.closest("tr[data-id]"); if (tr) location.hash = "#/clientes/" + tr.dataset.id; };
+    await load();
+  }
+  async function clientView(id) {
+    const D = await api("GET", "/admin/customers/" + id), c = D.cliente, s = D.resumen;
+    $("#title").textContent = c.nombre || "Cliente"; document.title = (c.nombre || "Cliente") + " · ComidaCerca";
+    $("#barR").innerHTML = `<a class="btn ghost sm" href="#/clientes">← Clientes</a>`;
+    const ordRow = o => `<details class="card" style="padding:10px 14px;margin-bottom:8px"><summary style="cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(o.code)}</b><span class="pill st-${o.status}">${ST[o.status] || o.status}</span><span class="muted small">${dmy(o.created_at)}${o.cocina ? " · " + esc(o.cocina) : ""}</span>${o.rating ? `<span class="small">${"★".repeat(o.rating)}</span>` : ""}<span style="margin-left:auto"><b>${eur(o.total)}</b></span></summary>
+      <div class="small" style="margin-top:8px"><ul style="margin:0 0 6px;padding-left:18px">${o.lines.map(l => `<li>${l.q}× ${esc(l.n)} <span class="muted">${esc(l.brand)}</span>${l.opts.length ? ` <span class="muted">(${l.opts.map(x => esc(x.n)).join(", ")})</span>` : ""}${l.note ? ` <i>📝 ${esc(l.note)}</i>` : ""} · ${eur(l.t)}</li>`).join("")}</ul>
+      <div class="muted">📍 ${esc(o.dir)} · ${esc(o.cp)} ${esc(o.muni || "")} · ${esc(o.pago)}${o.discount ? ` · Descuento ${eur(o.discount)}${o.coupon ? " (" + esc(o.coupon) + ")" : ""}` : ""}${o.tip ? ` · Propina ${eur(o.tip)}` : ""}</div>
+      ${o.notas ? `<div class="muted">📝 ${esc(o.notas)}</div>` : ""}${o.cancel_reason ? `<div style="color:var(--r)">Motivo de cancelación: ${esc(o.cancel_reason)}</div>` : ""}</div></details>`;
+    $("#view").innerHTML = `
+      <div class="grid g4">
+        <div class="kpi"><small>Pedidos</small><b>${s.pedidos}</b><small>${s.entregados} entregados · ${s.cancelados} cancelados${s.en_curso ? ` · <b>${s.en_curso} en curso</b>` : ""}</small></div>
+        <div class="kpi"><small>Gastado</small><b>${eur(s.gastado)}</b><small>ticket medio ${eur(s.ticket)}</small></div>
+        <div class="kpi"><small>Valoración media</small><b>${s.valoracion ? "★ " + String(s.valoracion).replace(".", ",") : "—"}</b><small>${s.valorados} valorados · ${s.cinco} con 5 ★</small></div>
+        <div class="kpi"><small>Último pedido</small><b style="font-size:1.2rem">${s.ultimo ? ago(s.ultimo) : "—"}</b><small>${s.primero ? "primero: " + dmy(s.primero) : "aún no ha pedido"}</small></div>
+      </div>
+      <div class="grid g2" style="margin-top:16px;align-items:start">
+        <div class="card"><h2>Datos ${c.active ? '<span class="pill ok">Activo</span>' : '<span class="pill off">Desactivado</span>'}</h2>
+          <table class="t" style="border:0"><tbody>
+            <tr><td class="muted">Nombre</td><td><b>${esc(c.nombre)}</b></td></tr>
+            <tr><td class="muted">Móvil</td><td>${c.tel ? `<a href="tel:${esc(c.tel)}">${esc(telTxt(c.tel))}</a> · <a href="https://wa.me/${esc(c.tel.replace(/\D/g, ""))}" target="_blank" rel="noopener">WhatsApp</a>` : "—"}</td></tr>
+            <tr><td class="muted">Correo</td><td>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td></tr>
+            ${D.telefonos.filter(x => x.tel && x.tel.replace(/\D/g, "").slice(-9) !== telTxt(c.tel)).length ? `<tr><td class="muted">Otros teléfonos en pedidos</td><td>${D.telefonos.filter(x => x.tel.replace(/\D/g, "").slice(-9) !== telTxt(c.tel)).map(x => `${esc(x.tel)} <small class="muted">(${x.n})</small>`).join(", ")}</td></tr>` : ""}
+            <tr><td class="muted">Alta</td><td>${dmy(c.alta)}</td></tr>
+            <tr><td class="muted">Último acceso</td><td>${c.ultimo_acceso ? ago(c.ultimo_acceso) : "—"} · ${c.sesiones} sesión${c.sesiones === 1 ? "" : "es"} abierta${c.sesiones === 1 ? "" : "s"}</td></tr>
+            <tr><td class="muted">Ofertas por correo/SMS</td><td>${c.promo_ok ? "✅ Acepta" : "No"}</td></tr>
+            <tr><td class="muted">Invitación</td><td>${c.ref_code ? `Código <b>${esc(c.ref_code)}</b>` : "—"}${c.invitado_por ? ` · le invitó <a href="#/clientes/${c.invitado_por.id}">${esc(c.invitado_por.nombre)}</a>` : ""}</td></tr>
+          </tbody></table>
+          ${c.notes ? `<div class="note" style="margin-top:10px;background:#fff8e1;border-radius:10px;padding:8px 10px">📝 ${esc(c.notes)}</div>` : ""}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+            <button class="btn sm" id="cEdit">✏️ Editar</button>
+            ${can("ofertas") ? `<button class="btn ghost sm" id="cGift">💝 Hacer un regalo</button>` : ""}
+            ${c.sesiones ? `<button class="btn ghost sm" id="cOut">🚪 Cerrar sus sesiones</button>` : ""}
+            <button class="btn ghost sm" id="cAct">${c.active ? "⛔ Desactivar" : "✅ Activar"}</button>
+            <button class="btn danger sm" id="cDel">Borrar cuenta</button>
+          </div></div>
+        <div>
+          ${s.favoritos.length ? `<div class="card" style="margin-bottom:16px"><h2>Lo que más pide</h2><table class="t" style="border:0"><tbody>${s.favoritos.map(f => `<tr><td>${esc(f.n)}</td><td style="text-align:right"><b>${f.v}</b></td></tr>`).join("")}</tbody></table>${s.cocinas.length ? `<p class="muted small" style="margin:8px 0 0">Cocinas: ${s.cocinas.map(k => `${esc(k.n)} (${k.v})`).join(" · ")}</p>` : ""}</div>` : ""}
+          <div class="card" style="margin-bottom:16px"><h2>Direcciones (${D.direcciones.length})</h2>${D.direcciones.length ? D.direcciones.map(a => `<p style="margin:6px 0">${a.def ? "⭐ " : "📍 "}${a.label ? `<b>${esc(a.label)}:</b> ` : ""}${esc(a.dir)}${a.piso ? ", " + esc(a.piso) : ""} · ${esc(a.cp)}${a.notas ? `<br><small class="muted">${esc(a.notas)}</small>` : ""}</p>`).join("") : '<p class="muted">Sin direcciones guardadas.</p>'}</div>
+          <div class="card" style="margin-bottom:16px"><h2>Cupones y premios</h2>${D.cupones.length ? `<table class="t" style="border:0"><tbody>${D.cupones.map(x => { const exp = x.expires && new Date(x.expires + "T23:59:59") < new Date(); return `<tr><td><b>${esc(x.txt || x.code)}</b><br><small class="muted">${esc(ORIG[x.origin] || x.origin)} · ${esc(x.code)}${x.min ? " · desde " + eur(x.min) : ""}${x.expires ? " · hasta " + esc(x.expires) : ""}</small></td><td>${eur(x.value)}</td><td>${x.usado ? '<span class="pill ok">Usado</span>' : !x.active ? '<span class="pill off">Anulado</span>' : exp ? '<span class="pill off">Caducado</span>' : `<span class="pill">Disponible</span> <button class="btn ghost sm" data-cup="${esc(x.code)}">Anular</button>`}</td></tr>`; }).join("")}</tbody></table>` : '<p class="muted">Ninguno todavía.</p>'}</div>
+          ${D.invitados.length ? `<div class="card" style="margin-bottom:16px"><h2>Amigos invitados (${D.invitados.length})</h2>${D.invitados.map(x => `<p style="margin:4px 0"><a href="#/clientes/${x.id}">${esc(x.nombre)}</a> <small class="muted">${dmy(x.alta)}</small> ${x.pidio ? '<span class="pill ok">Ya pidió</span>' : '<span class="pill">Pendiente</span>'}</p>`).join("")}</div>` : ""}
+        </div>
+      </div>
+      <h2 style="margin:20px 0 10px">Pedidos (${D.pedidos.length})</h2>
+      ${D.pedidos.length ? D.pedidos.map(ordRow).join("") : '<div class="empty"><div class="e">🧾</div>Este cliente aún no ha hecho pedidos con su cuenta.</div>'}`;
+    const reload = () => clientView(id).catch(fail);
+    $("#cEdit").onclick = () => form({ title: "Editar cliente", data: { nombre: c.nombre, tel: telTxt(c.tel), email: c.email, notes: c.notes, promo_ok: c.promo_ok },
+      fields: [{ k: "nombre", l: "Nombre", req: true, max: 80 }, [{ k: "tel", l: "Móvil (España)", help: "Con él entra en la web" }, { k: "email", l: "Correo" }],
+        { k: "notes", l: "Notas internas", t: "textarea", max: 500, help: "Solo las ve el equipo. Ej.: alergias, portal difícil, cliente VIP…" }, { k: "promo_ok", l: "Acepta recibir ofertas", t: "bool" }],
+      onSave: async v => { await api("PUT", "/admin/customers/" + id, v); reload(); } });
+    if ($("#cGift")) $("#cGift").onclick = () => form({ title: "Regalo para " + c.nombre.split(" ")[0], data: { value: 5, days: 30, min: 0, label: "Regalo de ComidaCerca" },
+      fields: [{ k: "label", l: "Motivo (lo verá el cliente)", req: true, max: 80, ph: "Ej.: Perdona el retraso" }, [{ k: "value", l: "Descuento €", t: "money", req: true }, { k: "min", l: "Pedido mínimo €", t: "money" }, { k: "days", l: "Válido (días)", t: "int", req: true }]],
+      extra: '<p class="help">Es un cupón personal de un solo uso: le aparece en «Tu cuenta» y al pagar.</p>',
+      onSave: async v => { const r = await api("POST", `/admin/customers/${id}/gift`, v); toast("💝 Regalo creado: " + r.code); reload(); } });
+    if ($("#cOut")) $("#cOut").onclick = async () => { if (await confirmBox("Tendrá que volver a entrar en la web en todos sus dispositivos.", "Cerrar sesiones")) { try { await api("POST", `/admin/customers/${id}/logout`); toast("Sesiones cerradas"); reload(); } catch (e) { fail(e); } } };
+    $("#cAct").onclick = async () => { if (c.active && !(await confirmBox("No podrá entrar ni pedir con su cuenta hasta que la actives otra vez.", "Desactivar"))) return; try { await api("PUT", "/admin/customers/" + id, { active: !c.active }); toast(c.active ? "Cliente desactivado" : "Cliente activado"); reload(); } catch (e) { fail(e); } };
+    $("#cDel").onclick = async () => { if (!(await confirmBox(`Se borra la cuenta de <b>${esc(c.nombre)}</b>, sus direcciones y cupones sin usar. Sus pedidos se quedan en el historial, pero sin enlazar a la cuenta. No se puede deshacer.`, "Borrar cuenta"))) return; try { await api("DELETE", "/admin/customers/" + id); toast("Cuenta borrada"); location.hash = "#/clientes"; } catch (e) { fail(e); } };
+    leave = () => { $("#view").onclick = null; };
+    $("#view").onclick = async e => { const b = e.target.closest("[data-cup]"); if (!b) return; if (!(await confirmBox("El cliente ya no podrá usar este cupón.", "Anular"))) return; try { await api("POST", `/admin/customers/${id}/coupon`, { code: b.dataset.cup, active: false }); toast("Cupón anulado"); reload(); } catch (er) { fail(er); } };
+  }
+
   VIEWS.usuarios = async () => {
     const users = await api("GET", "/admin/users");
     const kn = id => (META.kitchens.find(k => k.id === id) || {}).name;

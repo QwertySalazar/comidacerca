@@ -446,27 +446,28 @@
     if (c) { const me = load("cc_me", {}); save("cc_me", { ...me, nombre: me.nombre || c.nombre, tel: me.tel || c.tel }); }
   }
   const LG = { via: "email", dest: "", shown: 0, nuevo: false, after: null, timer: null, mode: "entrar", forgot: false, pending: null };
-  // Acceso con contraseña: «Entrar» (móvil o correo + contraseña) o «Crear cuenta». El código por correo queda para recuperar la contraseña.
+  // Acceso con contraseña: «Entrar» (correo + contraseña; el móvil aún no se usa para entrar) o «Crear cuenta». El código por correo queda para recuperar la contraseña.
   function openLogin(why, after, mode) {
     if (!CUENTA) return toast("👤 Pronto podrás crear tu cuenta");
     LG.after = after || null; LG.shown = Date.now(); LG.forgot = false; LG.pending = null; LG.why = why || "";
     const f = $("#coForm"), me = load("cc_me", {});
     if (!$("#lgRName").value) $("#lgRName").value = (f && f.nombre.value.trim()) || me.nombre || "";
-    if (!$("#lgRTel").value) $("#lgRTel").value = (f && f.tel.value.trim()) || me.tel || "";
-    if (!$("#lgUser").value) $("#lgUser").value = me.tel || "";
+    const em = (S.cli && S.cli.email) || me.email || "";
+    if (!$("#lgUser").value) $("#lgUser").value = em;
+    if (!$("#lgREmail").value) $("#lgREmail").value = em;
     $("#lgPwWeb").value = ""; $("#lgPass").value = "";
     $("#lgPw").hidden = false; $("#lgStep1").hidden = true; $("#lgStep2").hidden = true; $("#lgStep3").hidden = true;
     setMode(mode || (after && !load("cc_known", 0) ? "crear" : "entrar"));
     $("#loginSheet").hidden = false; lock(true);
-    setTimeout(() => { const first = LG.mode === "crear" ? ["#lgRName", "#lgRTel", "#lgPass"].map(s => $(s)).find(i => !i.value) : (!$("#lgUser").value ? $("#lgUser") : $("#lgPass")); (first || $("#lgPass")).focus(); }, 250);
+    setTimeout(() => { const first = LG.mode === "crear" ? ["#lgRName", "#lgREmail", "#lgPass"].map(s => $(s)).find(i => !i.value) : (!$("#lgUser").value ? $("#lgUser") : $("#lgPass")); (first || $("#lgPass")).focus(); }, 250);
   }
   function setMode(m) {
     LG.mode = m; const c = m === "crear";
     $$("#lgMode input").forEach(i => (i.checked = i.value === m));
-    ["#lgRName", "#lgRTel", "#lgREmail"].forEach(s => ($(s).hidden = !c)); $("#lgUser").hidden = c;
+    ["#lgRName", "#lgREmail"].forEach(s => ($(s).hidden = !c)); $("#lgUser").hidden = c;
     const p = $("#lgPass"); p.autocomplete = c ? "new-password" : "current-password"; p.placeholder = c ? "Crea una contraseña (mínimo 8)" : "Contraseña";
     $("#lgPwTitle").textContent = c ? "Crea tu cuenta" : "Entra en tu cuenta";
-    $("#lgPwWhy").textContent = LG.why || (c ? "Guardamos tus datos y tu dirección para que tus próximos pedidos sean más rápidos." : "Con tu móvil o tu correo y tu contraseña.");
+    $("#lgPwWhy").textContent = LG.why || (c ? "Con tu correo y una contraseña. Guardamos tus datos y tu dirección para que tus próximos pedidos sean más rápidos." : "Con tu correo y tu contraseña.");
     $("#lgPwBtn").textContent = c ? (LG.after ? "Crear cuenta y pedir" : "Crear cuenta") : (LG.after ? "Entrar y pedir" : "Entrar");
     $("#lgForgot").hidden = c || !CUENTA.email; $("#lgPwMsg").className = "addr-msg"; $("#lgPwMsg").textContent = "";
   }
@@ -475,22 +476,21 @@
     const no = (t, el) => { m.className = "addr-msg no"; m.textContent = t; if (el) el.focus(); };
     if (c) {
       if ($("#lgRName").value.trim().length < 2) return no("Escribe tu nombre.", $("#lgRName"));
-      if ($("#lgRTel").value.replace(/\D/g, "").length < 9) return no("Escribe tu móvil (9 números). Lo necesita el repartidor.", $("#lgRTel"));
-      const em = $("#lgREmail").value.trim(); if (em && !/^\S+@\S+\.\S+$/.test(em)) return no("Revisa el correo o déjalo vacío.", $("#lgREmail"));
+      const em = $("#lgREmail").value.trim(); if (!/^\S+@\S+\.\S+$/.test(em)) return no("Escribe tu correo (ej. ana@gmail.com).", $("#lgREmail"));
       if (pass.length < 8) return no("La contraseña necesita al menos 8 caracteres.", $("#lgPass"));
     } else {
-      if (!$("#lgUser").value.trim()) return no("Escribe tu móvil o tu correo.", $("#lgUser"));
+      if (!/^\S+@\S+\.\S+$/.test($("#lgUser").value.trim())) return no("Escribe tu correo.", $("#lgUser"));
       if (!pass) return no("Escribe tu contraseña.", $("#lgPass"));
     }
     const txt = b.textContent; b.disabled = true; b.textContent = c ? "Creando tu cuenta…" : "Entrando…";
     try {
       if (c) { const wt = 2100 - (Date.now() - LG.shown); if (wt > 0) await new Promise(r => setTimeout(r, wt)); } // freno anti-bots del servidor
-      const r = c ? await api("POST", "/public/account/register", { name: $("#lgRName").value.trim(), tel: $("#lgRTel").value.trim(), email: $("#lgREmail").value.trim(), pass, web: $("#lgPwWeb").value, ms: Date.now() - LG.shown, ref: REF_IN ? REF_IN.code : "" })
+      const r = c ? await api("POST", "/public/account/register", { name: $("#lgRName").value.trim(), email: $("#lgREmail").value.trim(), pass, web: $("#lgPwWeb").value, ms: Date.now() - LG.shown, ref: REF_IN ? REF_IN.code : "" })
         : await api("POST", "/public/account/login", { user: $("#lgUser").value.trim(), pass });
       LG.nuevo = !!r.nuevo; $("#lgPass").value = ""; loggedIn(r);
     } catch (e) {
-      if (e.status === 409 && c) { $("#lgUser").value = $("#lgRTel").value.trim(); setMode("entrar"); no(e.message, $("#lgPass")); }
-      else if (e.status === 409) { $("#lgRTel").value = /@/.test($("#lgUser").value) ? $("#lgRTel").value : $("#lgUser").value.trim(); setMode("crear"); no(e.message); }
+      if (e.status === 409 && c) { $("#lgUser").value = $("#lgREmail").value.trim(); setMode("entrar"); no(e.message, $("#lgPass")); }
+      else if (e.status === 409) { $("#lgREmail").value = $("#lgUser").value.trim(); setMode("crear"); no(e.message); }
       else no(e.message);
     }
     b.disabled = false; if (b.textContent.endsWith("…")) b.textContent = txt;
@@ -587,7 +587,7 @@
   let ACC = null, ACC_ORD = { list: [], mas: false };
   const fdate = (s, o = { dateStyle: "medium", timeStyle: "short" }) => s ? new Date(String(s).replace(" ", "T") + "Z").toLocaleString("es-ES", o) : "";
   function viewAccount() {
-    if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>Entra con tu móvil o tu correo y tu contraseña, o crea tu cuenta en un momento: guardamos tus datos para que pedir sea más rápido.</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
+    if (!S.cli) return `<div class="wrap empty-state"><div class="e">👤</div><h2>Tu cuenta</h2><p>Entra con tu correo y tu contraseña, o crea tu cuenta en un momento: guardamos tus datos para que pedir sea más rápido.</p><button class="btn" data-act="login">Entrar o crear cuenta</button></div>`;
     const t = accTab();
     return `<div class="wrap acc-box"><h1>Hola, ${esc(S.cli.nombre.split(" ")[0])} 👋</h1>
       <nav class="acc-tabs" aria-label="Tu cuenta">${ACC_TABS.map(([k, i, n]) => `<a href="#/cuenta${k ? "/" + k : ""}" class="${t === k ? "on" : ""}">${i} ${n}</a>`).join("")}</nav>
@@ -717,7 +717,7 @@
         <div><button class="btn dark">Guardar</button></div></form>
         <p class="muted" style="margin:10px 0 0;font-size:.85rem">Cliente desde ${esc(fdate(ACC.perfil.desde, { dateStyle: "long" }))}. ¿Quieres cambiar tu móvil o correo? Escríbenos y lo cambiamos.</p></div>
       <div class="box"><h2>🔑 Contraseña</h2><form id="pwF" class="f">
-        <p class="muted" style="margin:0">${ACC.perfil.clave ? "Cámbiala cuando quieras. Se cerrará la sesión en tus otros dispositivos." : "Ponle una contraseña a tu cuenta para entrar con tu móvil o correo cuando quieras."}</p>
+        <p class="muted" style="margin:0">${ACC.perfil.clave ? "Cámbiala cuando quieras. Se cerrará la sesión en tus otros dispositivos." : "Ponle una contraseña a tu cuenta para entrar con tu correo cuando quieras."}</p>
         ${ACC.perfil.clave && ACC.perfil.sesion !== 1 ? `<input name="actual" type="password" placeholder="Contraseña actual" autocomplete="current-password" maxlength="100">` : ""}
         <input name="nueva" type="password" placeholder="Nueva contraseña (mínimo 8)" autocomplete="new-password" maxlength="100">
         <div><button class="btn dark">${ACC.perfil.clave ? "Cambiar contraseña" : "Guardar contraseña"}</button></div></form></div>
@@ -846,7 +846,7 @@
       if (r.premios && r.premios.ref) setCli({ ...S.cli, ref: r.premios.ref.code });
       ACC = r; const ad = $("#myAddrs"), cf = $("#coForm");
       if (cf) {
-        if (!cf.nombre.value.trim()) cf.nombre.value = r.cliente.nombre; if (!cf.tel.value.trim() && r.cliente.tel) cf.tel.value = r.cliente.tel;
+        if (!cf.nombre.value.trim()) cf.nombre.value = r.cliente.nombre; const tl = r.cliente.tel || (r.perfil && r.perfil.tel_pedido); if (!cf.tel.value.trim() && tl) cf.tel.value = tl;
         const d = (r.direcciones || [])[0];
         if (d && !cf.dir.value.trim()) { cf.dir.value = d.dir; cf.piso.value = d.piso; cf.cp.value = d.cp; if (d.notas && !cf.notas.value) cf.notas.value = d.notas; if (setAddr(d.cp, d.dir)) { const sm = $("#coSum"); if (sm) sm.innerHTML = summaryHTML(); } }
       }

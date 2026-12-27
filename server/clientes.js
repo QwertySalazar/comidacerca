@@ -51,7 +51,8 @@ async function init() {
 }
 
 const canEmail = () => DEV || (!!MAIL_FROM && (!!(SMTP.host && SMTP.user && SMTP.pass) || fs.existsSync(SENDMAIL)));
-const canSms = () => DEV || !!(TW.sid && TW.token && TW.from);
+const SMS_ON = process.env.SMS_ON === "1"; // el acceso con móvil (SMS) aún no está activo
+const canSms = () => SMS_ON && (DEV || !!(TW.sid && TW.token && TW.from));
 const channels = () => ({ email: canEmail(), sms: canSms() });
 
 // ---------- Normalizar destino
@@ -274,32 +275,31 @@ async function register(b, ip) {
   if (l.length >= 10) throw new E(429, "Demasiadas cuentas desde esta conexión. Prueba más tarde.");
   const name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 80);
   if (name.length < 2) throw bad("Escribe tu nombre");
-  const tel = normDest("sms", b.tel);
-  const email = String(b.email || "").trim() ? normDest("email", b.email) : null;
+  // De momento las cuentas van solo por correo (el móvil se pide en cada pedido para el repartidor)
+  if (!String(b.email || "").trim()) throw bad("Escribe tu correo");
+  const email = normDest("email", b.email);
   const hash = A.hash(passOk(b.pass));
-  const byTel = await one("SELECT * FROM customers WHERE phone = ?", [tel]);
-  const byMail = email ? await one("SELECT * FROM customers WHERE email = ?", [email]) : null;
-  if ((byTel && byTel.pass) || (byMail && byMail.pass)) throw new E(409, `Ese ${byTel && byTel.pass ? "móvil" : "correo"} ya tiene cuenta. Entra con tu contraseña.`);
-  if (byTel && byMail && byTel.id !== byMail.id) throw bad("Ese correo ya está en otra cuenta. Usa otro o déjalo vacío.");
-  let cu = byTel || byMail;
+  const byMail = await one("SELECT * FROM customers WHERE email = ?", [email]);
+  if (byMail && byMail.pass) throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña.");
+  let cu = byMail;
   if (cu && !cu.active) throw new E(403, "Esta cuenta está desactivada. Llámanos si necesitas ayuda.");
   const nuevo = !cu;
   try {
-    if (cu) await q("UPDATE customers SET name = ?, pass = ?, phone = COALESCE(phone, ?), email = COALESCE(email, ?), hist_desde = UTC_TIMESTAMP(), last_login = UTC_TIMESTAMP() WHERE id = ?", [name, hash, tel, email, cu.id]);
-    else { const r = await q("INSERT INTO customers (phone, email, name, pass, created_at, last_login) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())", [tel, email, name, hash]); cu = { id: r.insertId }; }
-  } catch (e) { if (e.code === "ER_DUP_ENTRY") throw bad("Ese móvil o correo ya está en otra cuenta"); throw e; }
+    if (cu) await q("UPDATE customers SET name = ?, pass = ?, hist_desde = UTC_TIMESTAMP(), last_login = UTC_TIMESTAMP() WHERE id = ?", [name, hash, cu.id]);
+    else { const r = await q("INSERT INTO customers (email, name, pass, created_at, last_login) VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())", [email, name, hash]); cu = { id: r.insertId }; }
+  } catch (e) { if (e.code === "ER_DUP_ENTRY") throw new E(409, "Ese correo ya tiene cuenta. Entra con tu contraseña."); throw e; }
   cu = await one("SELECT * FROM customers WHERE id = ?", [cu.id]);
   l.push(Date.now()); quickIp.set(ip, l);
   return { token: await newSession(cu.id, 2), cliente: pub(cu), nuevo, id: cu.id };
 }
 async function login(b) {
   const u = String(b.user || "").trim();
-  if (!u) throw bad("Escribe tu móvil o tu correo");
-  const via = u.includes("@") ? "email" : "sms";
-  const dest = normDest(via, u);
-  const cu = await one(`SELECT * FROM customers WHERE ${via === "email" ? "email" : "phone"} = ?`, [dest]);
-  if (cu && !cu.pass && b.pass) throw new E(409, "Esta cuenta aún no tiene contraseña. Pulsa «Crear cuenta» con tus datos para ponerle una.");
-  if (!cu || !A.verify(String(b.pass || ""), cu.pass)) throw bad("Móvil/correo o contraseña incorrectos");
+  if (!u) throw bad("Escribe tu correo");
+  if (!u.includes("@")) throw bad("De momento se entra con el correo. Escribe tu correo.");
+  const dest = normDest("email", u);
+  const cu = await one("SELECT * FROM customers WHERE email = ?", [dest]);
+  if (cu && !cu.pass && b.pass) throw new E(409, "Esta cuenta aún no tiene contraseña. Pulsa «Crear cuenta» con este correo para ponerle una.");
+  if (!cu || !A.verify(String(b.pass || ""), cu.pass)) throw bad("Correo o contraseña incorrectos");
   if (!cu.active) throw new E(403, "Esta cuenta está desactivada. Llámanos si necesitas ayuda.");
   await q("UPDATE customers SET last_login = UTC_TIMESTAMP() WHERE id = ?", [cu.id]);
   return { token: await newSession(cu.id, 2), cliente: pub(cu), nuevo: false };

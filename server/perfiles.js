@@ -45,11 +45,12 @@ async function meExtra(cli) {
     q(`SELECT items FROM orders WHERE customer_id = ? AND status = 'entregado'${w} ORDER BY id DESC LIMIT 40`, [cli.id, ...p]),
     q(`SELECT * FROM customer_addresses WHERE customer_id = ?${wa} ORDER BY is_default DESC, COALESCE(last_used, created_at) DESC`, [cli.id, ...pa])
   ]);
+  const lt = await one(`SELECT phone FROM orders WHERE customer_id = ?${w} ORDER BY id DESC LIMIT 1`, [cli.id, ...p]); // móvil del último pedido (para rellenar el siguiente)
   const cnt = {};
   top.forEach(o => H.parseItems(o).forEach(l => { cnt[l.n] = (cnt[l.n] || 0) + l.q; }));
   const fav = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => ({ n, v }));
   return {
-    perfil: { promo_ok: !!cli.promo_ok, verificado: !!cli.s_verified, sesion: cli.s_verified, clave: !!cli.pass, desde: cli.created_at },
+    perfil: { tel_pedido: lt ? lt.phone : "", promo_ok: !!cli.promo_ok, verificado: !!cli.s_verified, sesion: cli.s_verified, clave: !!cli.pass, desde: cli.created_at },
     resumen: { pedidos: st.n, entregados: +st.ent || 0, gastado: Math.round((+st.gastado || 0) * 100) / 100, primero: st.primero, ultimo: st.ultimo, favoritos: fav },
     activos: act.map(o => orderOut(o)),
     direcciones: addrs.map(addrOut)

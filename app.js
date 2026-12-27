@@ -25,7 +25,7 @@
     document.getElementById("app").innerHTML = `<div class="wrap empty-state" style="padding:80px 20px"><div class="e">🔌</div><h2>No podemos cargar la carta ahora mismo</h2><p class="muted">Inténtalo de nuevo en unos minutos.</p><button class="btn" onclick="location.reload()">Reintentar</button></div>`;
     return;
   }
-  if (!LIVE) SET = { abierto: true, ciudad: "Madrid", horario: "Todos los días de 12:00 a 00:00", aviso: "🛠️ Versión de prueba · restaurantes, carta y precios de ejemplo",
+  if (!LIVE) SET = { abierto: true, ciudad: "Madrid", whatsapp: "34612271345", horario: "Todos los días de 12:00 a 00:00", aviso: "🛠️ Versión de prueba · restaurantes, carta y precios de ejemplo",
     pagos: [{ id: "tarjeta", n: "Tarjeta (datáfono)" }, { id: "bizum", n: "Bizum" }, { id: "efectivo", n: "Efectivo" }] };
   const PAGOS = SET.pagos && SET.pagos.length ? SET.pagos : [{ id: "efectivo", n: "Efectivo" }];
   const PAY_I = { tarjeta: ["💳", "Al repartidor"], bizum: ["📱", "Al recibirlo"], efectivo: ["💶", "Al repartidor"] };
@@ -36,6 +36,13 @@
   };
   const av = $(".aviso"); if (av) { av.textContent = SET.aviso || ""; av.hidden = !SET.aviso; }
   if (LIVE) { const emp = $("#empLink"); if (emp) emp.hidden = false; }
+  if (SET.whatsapp) {
+    const wa = "https://wa.me/" + String(SET.whatsapp).replace(/\D/g, "") + "?text=" + encodeURIComponent("Hola ComidaCerca 👋");
+    const b = document.createElement("a"); b.className = "wa-fab"; b.href = wa; b.target = "_blank"; b.rel = "noopener"; b.setAttribute("aria-label", "Escríbenos por WhatsApp"); b.title = "Escríbenos por WhatsApp";
+    b.innerHTML = '<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path fill="#fff" d="M16 3a13 13 0 0 0-11.2 19.6L3 29l6.6-1.7A13 13 0 1 0 16 3Zm0 23.7c-2 0-4-.5-5.7-1.6l-.4-.2-3.9 1 1-3.8-.3-.4A10.7 10.7 0 1 1 16 26.7Zm5.9-8c-.3-.2-1.9-1-2.2-1-.3-.1-.5-.2-.7.1l-1 1.3c-.2.2-.4.2-.7.1a8.8 8.8 0 0 1-4.4-3.8c-.3-.6.3-.5 1-1.7.1-.2 0-.4 0-.6l-1-2.4c-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.8s1.2 3.3 1.4 3.5c.2.2 2.4 3.6 5.8 5.1 2.2.9 3 1 4.1.8.7-.1 1.9-.8 2.2-1.5.3-.7.3-1.4.2-1.5l-.6-.4Z"/></svg>';
+    document.body.appendChild(b);
+    const pie = $(".pie-in > div:nth-child(2)"); if (pie) pie.insertAdjacentHTML("beforeend", `<a href="${wa}" target="_blank" rel="noopener">💬 WhatsApp</a>`);
+  }
   const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
   const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
@@ -999,7 +1006,7 @@
       if (D.status === "cancelado") {
         $("#trEta").textContent = "Cancelado"; $("#trState").textContent = "❌ Pedido cancelado" + (D.cancel_reason ? " · " + D.cancel_reason : "");
         paintSteps(-1, false); $("#trRider").hidden = true; if (rider) rider.setOpacity(0);
-        if (!$("#trDone").innerHTML) $("#trDone").innerHTML = `<div class="done-big"><div class="e">😔</div><b>Hemos tenido que cancelar tu pedido</b><p class="muted">${esc(D.cancel_reason || "")}${SET.telefono ? `<br>Si tienes dudas llámanos: <a href="tel:${esc(SET.telefono)}">${esc(SET.telefono)}</a>` : ""}</p><a class="btn dark" href="#/">Volver al inicio</a></div>`;
+        if (!$("#trDone").innerHTML) $("#trDone").innerHTML = `<div class="done-big"><div class="e">😔</div><b>Hemos tenido que cancelar tu pedido</b><p class="muted">${esc(D.cancel_reason || "")}${SET.telefono ? `<br>Si tienes dudas llámanos: <a href="tel:${esc(SET.telefono)}">${esc(SET.telefono)}</a>` : ""}${SET.whatsapp ? `<br>O escríbenos por <a href="https://wa.me/${esc(String(SET.whatsapp).replace(/\D/g, ""))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</p><a class="btn dark" href="#/">Volver al inicio</a></div>`;
         return;
       }
       const st = Math.max(0, ST_IDX.indexOf(D.status)), fin = st === 5;

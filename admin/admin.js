@@ -629,6 +629,7 @@
         <label class="sw"><input type="checkbox" name="abierto" ${s.abierto === "1" ? "checked" : ""}>Tienda abierta (se pueden hacer pedidos)</label>
         <div class="frow"><label>Nombre<input name="nombre" value="${esc(s.nombre)}" maxlength="80"></label><label>Ciudad<input name="ciudad" value="${esc(s.ciudad)}" maxlength="80"></label></div>
         <div class="frow"><label>Teléfono de atención<input name="telefono" value="${esc(s.telefono)}" maxlength="30"></label><label>Email de contacto<input name="email" value="${esc(s.email)}" maxlength="120"></label></div>
+        <label>WhatsApp de atención<span class="help">Con prefijo (+34…). Sale como botón verde en la tienda. Vacío = sin botón.</span><input name="whatsapp" value="${esc(s.whatsapp ? "+" + s.whatsapp : "")}" maxlength="30" inputmode="tel" placeholder="+34 612 345 678"></label>
         <label>Horario (texto que verá el cliente)<input name="horario" value="${esc(s.horario)}" maxlength="120"></label>
         <label>Aviso en la parte de arriba de la web<span class="help">Déjalo vacío para no mostrar nada.</span><input name="aviso" value="${esc(s.aviso)}" maxlength="160"></label>
       </div></div>
@@ -650,7 +651,7 @@
       ${st && !st.counts.brands && !st.counts.kitchens ? `<div class="card" style="margin-top:20px"><h2>Datos de ejemplo</h2><p class="muted">Carga 3 cocinas, 91 códigos postales de Madrid, 6 marcas con sus platos y fotos, ofertas y cupones para ver la tienda funcionando. Luego puedes editarlo o borrarlo todo. Solo funciona con la tienda vacía.</p><button class="btn dark" id="demoB">Cargar datos de ejemplo</button></div>` : ""}`;
     $("#setF").onsubmit = async e => {
       e.preventDefault(); const f = e.target;
-      const v = { abierto: f.abierto.checked, nombre: f.nombre.value, ciudad: f.ciudad.value, telefono: f.telefono.value, email: f.email.value, horario: f.horario.value, aviso: f.aviso.value, envio_gratis: f.envio_gratis.value, servicio: f.servicio.value, envio_km: f.envio_km.value, segunda_pct: f.segunda_pct.value, solo_cuenta: f.solo_cuenta.checked, registro_rapido: f.registro_rapido.checked, pagos: $$("input[name=pagos]:checked", f).map(i => i.value), legal_aviso: f.legal_aviso.value, legal_privacidad: f.legal_privacidad.value };
+      const v = { abierto: f.abierto.checked, nombre: f.nombre.value, ciudad: f.ciudad.value, telefono: f.telefono.value, whatsapp: f.whatsapp.value, email: f.email.value, horario: f.horario.value, aviso: f.aviso.value, envio_gratis: f.envio_gratis.value, servicio: f.servicio.value, envio_km: f.envio_km.value, segunda_pct: f.segunda_pct.value, solo_cuenta: f.solo_cuenta.checked, registro_rapido: f.registro_rapido.checked, pagos: $$("input[name=pagos]:checked", f).map(i => i.value), legal_aviso: f.legal_aviso.value, legal_privacidad: f.legal_privacidad.value };
       if (!v.pagos.length) { $("#sErr").textContent = "Marca al menos una forma de pago"; return; }
       try { await api("PUT", "/admin/settings", v); $("#sErr").textContent = ""; toast("✅ Ajustes guardados"); } catch (er) { $("#sErr").textContent = er.message; }
     };

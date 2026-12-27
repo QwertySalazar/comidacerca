@@ -149,7 +149,7 @@ async function catalog() {
   const Z = {}; zones.forEach(z => (Z[z.cp] = z.envio == null ? [z.muni, z.lat, z.lon] : [z.muni, z.lat, z.lon, +z.envio]));
   let pagos = []; try { pagos = JSON.parse(s.pagos); } catch (e) {}
   return {
-    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, envio_km: kmTiers(s), segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
+    settings: { nombre: s.nombre, abierto: s.abierto === "1", telefono: s.telefono, whatsapp: s.whatsapp || "", email: s.email, ciudad: s.ciudad, envio_gratis: +s.envio_gratis || 0, servicio: +s.servicio || 0, envio_km: kmTiers(s), segunda_pct: +s.segunda_pct || 0, horario: s.horario, pagos: pagos.filter(p => PAYS[p]).map(p => ({ id: p, n: PAYS[p] })), aviso: s.aviso, legal_aviso: s.legal_aviso, legal_privacidad: s.legal_privacidad,
       premios: { fid: pr.fid.on ? { n: pr.fid.n, valor: pr.fid.valor, txt: pr.fid.txt } : null, ref: pr.ref.on ? { amigo: pr.ref.amigo, min: pr.ref.min, valor: pr.ref.valor, txt: pr.ref.txt } : null },
       cuenta: { clave: true, obligatoria: s.solo_cuenta === "1", rapido: s.registro_rapido === "1", ...C.channels() } },
     restaurantes: brands.map(b => {
@@ -625,7 +625,7 @@ async function route(req, res) {
     if (M === "GET") return send(res, 200, { ...(await db.settings()), _canales: C.channels() });
     const b = await body();
     const val = {
-      nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), email: () => str(b.email, 120, false, "Email"),
+      nombre: () => str(b.nombre, 80, true, "Nombre"), abierto: () => String(bool(b.abierto)), telefono: () => str(b.telefono, 30, false, "Teléfono"), whatsapp: () => { const w = str(b.whatsapp, 30, false, "WhatsApp").replace(/\D/g, ""); if (w && w.length < 9) throw bad("Revisa el WhatsApp (con prefijo, p. ej. +34 612 345 678)"); return w.length === 9 ? "34" + w : w; }, email: () => str(b.email, 120, false, "Email"),
       ciudad: () => str(b.ciudad, 80, false, "Ciudad"), envio_gratis: () => String(num(b.envio_gratis || 0, "Envío gratis", { min: 0, max: 9999 })), servicio: () => String(num(b.servicio || 0, "Gastos de gestión", { min: 0, max: 99 })), segunda_pct: () => String(Math.round(num(b.segunda_pct || 0, "Descuento 2ª unidad", { min: 0, max: 90 }))),
       horario: () => str(b.horario, 120, false, "Horario"), solo_cuenta: () => String(bool(b.solo_cuenta)), registro_rapido: () => String(bool(b.registro_rapido)), pagos: () => JSON.stringify((Array.isArray(b.pagos) ? b.pagos : []).filter(x => PAYS[x])), aviso: () => str(b.aviso, 160, false, "Aviso"),
       legal_aviso: () => str(b.legal_aviso, 20000, false, "Aviso legal"), legal_privacidad: () => str(b.legal_privacidad, 20000, false, "Privacidad"),

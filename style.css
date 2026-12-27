@@ -545,6 +545,10 @@ h1,h2,h3,h4{font-family:var(--hf);font-weight:800;letter-spacing:-.02em;margin:0
   .tr-card{padding:18px}
   .toast{bottom:150px}
 }
+.wa-fab{position:fixed;right:20px;bottom:20px;z-index:34;width:58px;height:58px;border-radius:50%;background:#25D366;display:grid;place-items:center;box-shadow:0 6px 18px rgba(0,0,0,.25);transition:transform .15s}
+.wa-fab:hover{transform:scale(1.08)}
+@media (max-width:760px){.wa-fab{right:14px;bottom:calc(140px + env(safe-area-inset-bottom));width:52px;height:52px}}
+@media print{.wa-fab{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
 .zonas>*,.r-layout>*,.co>*,.tr>*,.two>*{min-width:0}

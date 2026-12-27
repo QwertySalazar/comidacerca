@@ -76,7 +76,6 @@ function mailBody(code, nuevo) {
   const intro = nuevo ? "Estás a un paso de crear tu cuenta. Escribe este código en la web para confirmar tu correo:"
     : "Usa este código para entrar en tu cuenta de ComidaCerca:";
   const host = WEB.replace(/^https?:\/\//, "");
-  const copiar = `${WEB}/codigo.html#${code}`;
   // Se ve bien en claro y en oscuro: cabecera roja con el logo blanco (no depende del fondo),
   // colores propios para modo oscuro (Apple Mail, iOS, Outlook) y colores que aguantan la inversión de Gmail.
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -104,7 +103,7 @@ function mailBody(code, nuevo) {
 [data-ogsb] .cc-box{background:#2a1f1c!important}
 </style></head>
 <body class="cc-bg" style="margin:0;padding:0;background:#f6f1ec;-webkit-text-size-adjust:100%">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">${code} es tu código de ComidaCerca. Caduca en ${CODE_MIN} minutos.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">Tu código de verificación es ${code}. Caduca en ${CODE_MIN} minutos.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="cc-bg" bgcolor="#f6f1ec" style="background:#f6f1ec"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="cc-card" bgcolor="#ffffff" style="max-width:480px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 2px 12px rgba(29,26,23,.08)">
 <tr><td align="center" bgcolor="#e8452c" style="background:#e8452c;padding:22px 24px"><a href="${WEB}" style="text-decoration:none"><img src="${WEB}/marca/logo-mono-blanco-600.png" width="190" alt="ComidaCerca" style="display:block;width:190px;max-width:70%;height:auto;border:0;color:#ffffff;font:bold 22px Arial,Helvetica,sans-serif"></a></td></tr>
@@ -113,9 +112,7 @@ function mailBody(code, nuevo) {
 <p class="cc-p" style="margin:0;font-size:15px;line-height:1.55;color:#4a433d;text-align:center">${esc(intro)}</p></td></tr>
 <tr><td align="center" style="padding:22px 20px 4px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="cc-box" bgcolor="#fff4f1" style="background:#fff4f1;border:2px dashed #e8452c;border-radius:12px;padding:14px 22px">
 <span class="cc-code" style="font-family:'Courier New',Courier,monospace;font-size:36px;font-weight:bold;letter-spacing:8px;color:#1d1a17;white-space:nowrap">${code}</span></td></tr></table></td></tr>
-<tr><td align="center" style="padding:14px 20px 4px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#e8452c" style="background:#e8452c;border-radius:999px">
-<a href="${copiar}" target="_blank" style="display:inline-block;padding:13px 30px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:999px">📋&nbsp; Copiar código</a></td></tr></table></td></tr>
-<tr><td class="cc-m" style="padding:12px 28px 24px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#6b625a;text-align:center">Caduca en <b>${CODE_MIN} minutos</b> y solo sirve una vez.<br>También puedes mantener pulsado el código para copiarlo.</td></tr>
+<tr><td class="cc-m" style="padding:12px 28px 24px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#6b625a;text-align:center">Caduca en <b>${CODE_MIN} minutos</b> y solo sirve una vez.<br>Toca el código para seleccionarlo y copiarlo.</td></tr>
 <tr><td style="padding:0 28px"><div class="cc-line" style="border-top:1px solid #efe7e1;font-size:0;line-height:0">&nbsp;</div></td></tr>
 <tr><td class="cc-m" style="padding:18px 28px 26px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.55;color:#6b625a">
 🔒 <b>Por tu seguridad:</b> nadie de ComidaCerca te pedirá este código por teléfono, WhatsApp ni correo. Si no lo has pedido tú, ignora este mensaje: tu cuenta sigue protegida.</td></tr>
@@ -125,9 +122,9 @@ function mailBody(code, nuevo) {
 <a href="${WEB}" style="color:#8a8078;text-decoration:underline">${esc(host)}</a><br>
 Recibes este correo porque se pidió un código para esta dirección en ${esc(host)}. Es un mensaje automático: no respondas a él.</td></tr></table>
 </td></tr></table></body></html>`;
-  const text = `${titulo}\n\n${intro}\n\n    ${code}\n\nCopiar código: ${copiar}\n\nCaduca en ${CODE_MIN} minutos y solo sirve una vez.\n\n` +
+  const text = `${titulo}\n\n${intro}\n\nTu código de verificación es: ${code}\n\nCaduca en ${CODE_MIN} minutos y solo sirve una vez.\n\n` +
     `Por tu seguridad: nadie de ComidaCerca te pedirá este código. Si no lo has pedido tú, ignora este mensaje.\n\n— ComidaCerca · Comida rica, cerca de ti\n${WEB}\n`;
-  return { html, text, subject: nuevo ? `${code} es tu código para crear tu cuenta en ComidaCerca` : `${code} es tu código de ComidaCerca` };
+  return { html, text, subject: `${code} es tu código de verificación de ComidaCerca` };
 }
 function sendMail(to, code, nuevo) {
   return new Promise((ok, ko) => {

@@ -822,6 +822,20 @@
     const r = load("cc_ref", null); return r && Date.now() - r.t < 30 * 86400000 ? r : null;
   })();
   let refInfo = null;
+  // Llega con ?cupon=CODIGO (QR de la tarjeta que va con la factura): se guarda y se aplica solo al pagar
+  (() => {
+    const c = new URLSearchParams(location.search).get("cupon");
+    if (c && /^[A-Za-z0-9]{3,20}$/.test(c)) { save("cc_cuppend", { code: c.toUpperCase(), t: Date.now() }); history.replaceState(null, "", location.pathname + location.hash); setTimeout(() => toast("🏷️ Código " + c.toUpperCase() + " guardado: se aplica al pagar"), 900); }
+  })();
+  let cupTried = -1;
+  function pendingCup() {
+    const p = load("cc_cuppend", null);
+    if (!p || Date.now() - p.t > 60 * 86400000) return;
+    if (S.coupon === p.code) { save("cc_cuppend", null); return; }
+    const sub = totals().sub, i = $("#cupon"), b = $("[data-act=coupon]");
+    if (S.coupon || !S.cart.length || !i || !b || cupTried === sub) return;
+    cupTried = sub; i.value = p.code; b.click();
+  }
   if (PREM.ref && REF_IN && !S.cli) api("GET", "/public/ref/" + REF_IN.code).then(r => { refInfo = r; if (!location.hash || location.hash === "#/") { const b = $("#refBand"); if (b) b.outerHTML = refBandHTML(); } if (location.hash.startsWith("#/pedido")) { const t = $(".co-login p"); if (t) t.innerHTML = coLoginTxt(); } }).catch(() => save("cc_ref", null));
   function coLoginTxt() {
     if (refInfo) return `🎁 <b>${esc(refInfo.nombre)} te regala ${eur0(refInfo.regalo)}.</b> Crea tu cuenta para usarlo en este pedido.`;
@@ -1089,7 +1103,7 @@
     lastRoute = h;
     $$("#tabbar a").forEach(a => a.classList.toggle("on", (a.dataset.t === "inicio" && (!view || view === "r")) || (a.dataset.t === "pedido" && view === "pedido") || (a.dataset.t === "seguir" && view === "seguimiento")));
     if (view === "r") bindRest();
-    if (view === "pedido") { bindCheckout(); myCupsInCheckout(); }
+    if (view === "pedido") { bindCheckout(); myCupsInCheckout(); pendingCup(); }
     if (view === "seguimiento") startTrack();
     if (view === "cuenta") bindAccount();
     if (!view || view === "") { bindHome(); startHero(); }
@@ -1264,7 +1278,7 @@
         btn.disabled = true;
         api("POST", "/public/coupon", { code: c, subtotal: totals().sub }).then(r => {
           CUPONES[r.code] = { t: r.txt, min: r.min, ...(r.kind === "pct" ? { pct: r.value } : { v: r.value }) };
-          S.coupon = r.code; save("cc_coupon", r.code); inp.value = r.code; m.className = "addr-msg ok"; m.textContent = "✅ " + r.txt; btn.textContent = "Quitar"; done(); toast("🏷️ Cupón aplicado");
+          S.coupon = r.code; save("cc_coupon", r.code); if ((load("cc_cuppend", null) || {}).code === r.code) save("cc_cuppend", null); inp.value = r.code; m.className = "addr-msg ok"; m.textContent = "✅ " + r.txt; btn.textContent = "Quitar"; done(); toast("🏷️ Cupón aplicado");
         }).catch(ex => { m.className = "addr-msg no"; m.textContent = ex.message; }).finally(() => (btn.disabled = false));
         return;
       }

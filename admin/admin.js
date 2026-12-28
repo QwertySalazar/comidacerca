@@ -309,14 +309,14 @@
       .code{font:900 34px/1 Arial,sans-serif;margin:6px 0 2px}.box{border:2px solid #000;border-radius:6px;padding:4px 6px;margin:6px 0}
       .inv{background:#000;color:#fff;font-weight:900;padding:3px 6px;text-align:center;letter-spacing:1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
       hr{border:0;border-top:1px dashed #000;margin:7px 0}table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}.r{text-align:right;white-space:nowrap}
-      .q{font-weight:900;width:26px}small{font-size:11px}.tot td{font-size:17px;font-weight:900;padding-top:3px}.big{font-size:15px;font-weight:700}
+      .q{font-weight:900;width:26px}small{font-size:11px}.tot td{font-size:17px;font-weight:900;padding-top:3px}.big{font-size:15px;font-weight:700}.cli{font-size:16px;font-weight:700;line-height:1.3}.cli .cn{font-size:19px;font-weight:900}
     </style></head><body>
       <div class="c">${logo || '<div class="code">ComidaCerca</div>'}<div class="tag">Pedido online · ${esc(TICKET_WEB)}</div></div>
       <div class="inv" style="margin-top:6px">PEDIDO COMIDACERCA</div>
       <div class="c"><div class="code">${esc(o.code)}</div><div>${dmy(o.created_at)}${o.kname ? " · " + esc(o.kname) : ""}</div>
       ${brands.length ? `<div class="big">${brands.map(esc).join(" + ")}</div>` : ""}</div>
       <div class="box c big">${o.when_txt === "ya" ? "⚡ LO ANTES POSIBLE" : "🕒 PARA LAS " + esc(o.when_txt)}</div>
-      <div class="big">${esc(o.customer)}</div><div>${esc(o.phone)}</div><div>${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""}</div><div>${esc(o.cp)} ${esc(o.muni)}</div>
+      <div class="cli"><div class="cn">${esc(o.customer)}</div><div>${esc(o.phone)}</div><div>${esc(o.address)}${o.floor ? ", " + esc(o.floor) : ""}</div><div>${esc(o.cp)} ${esc(o.muni)}</div></div>
       ${o.notes ? `<div class="box"><b>Nota del cliente:</b> ${esc(o.notes)}</div>` : ""}<hr>
       <table>${(o.items || []).map(l => `<tr><td class="q">${l.q}×</td><td><b>${esc(l.n)}</b>${l.opts && l.opts.length ? "<br><small>" + l.opts.map(x => esc(x.n)).join(", ") + "</small>" : ""}${l.note ? "<br><small>* " + esc(l.note) + "</small>" : ""}</td><td class="r">${eur(l.t)}</td></tr>`).join("")}</table><hr>
       <table><tr><td>Productos</td><td class="r">${eur(o.subtotal)}</td></tr><tr><td>Envío</td><td class="r">${+o.delivery ? eur(o.delivery) : "Gratis"}</td></tr><tr><td>Gastos de gestión</td><td class="r">${eur(o.service)}</td></tr>${+o.discount ? `<tr><td>Descuento${o.coupon ? " (" + esc(o.coupon) + ")" : ""}</td><td class="r">-${eur(o.discount)}</td></tr>` : ""}${+o.tip ? `<tr><td>Propina</td><td class="r">${eur(o.tip)}</td></tr>` : ""}<tr class="tot"><td>TOTAL</td><td class="r">${eur(o.total)}</td></tr></table>

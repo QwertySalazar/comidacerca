@@ -108,6 +108,16 @@ function cdBody(o) {
     payMethod: PAY[o.pay_method] || "", paid: 0, phone: o.phone || "", phoneKind: "cliente",
     address: (o.address + (o.floor ? ", " + o.floor : "")).slice(0, 200), cp: o.cp || "", items, note: note.slice(0, 300)
   };
+  // El ticket completo de la tienda: la cocina de CD lo imprime igual que el panel de ComidaCerca
+  const at = o.created_at instanceof Date ? o.created_at.toISOString() : String(o.created_at || "");
+  b.extTicket = {
+    v: 1, code: "#" + (1000 + o.id), at, brands, when: o.when_txt || "ya", customer: (o.customer || "").slice(0, 80), phone: o.phone || "",
+    address: o.address || "", floor: o.floor || "", cp: o.cp || "", muni: o.muni || "", notes: (o.notes || "").slice(0, 300),
+    items: lines.slice(0, 40).map(l => ({ q: l.q, n: String(l.n || "").slice(0, 80), opts: (l.opts || []).map(x => String(x.n || "").slice(0, 60)).filter(Boolean), note: String(l.note || "").slice(0, 140), t: Number(l.t) || 0 })),
+    subtotal: Number(o.subtotal) || 0, delivery: Number(o.delivery) || 0, service: Number(o.service) || 0, discount: Number(o.discount) || 0,
+    coupon: o.coupon || "", tip: Number(o.tip) || 0, total: Number(o.total) || 0, pay: payTxt || "", change: o.change_for || ""
+  };
+  if (JSON.stringify(b.extTicket).length > 7800) b.extTicket.items = b.extTicket.items.map(l => ({ ...l, note: "", opts: l.opts.slice(0, 3) }));
   // Solo con punto fiable (portal, calle o GPS del cliente). Con el centro del CP, CD lo sitúa por su cuenta
   if (o.geo_ok >= 1 && o.lat != null && o.lon != null) { b.lat = o.lat; b.lon = o.lon; }
   return b;

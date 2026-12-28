@@ -69,7 +69,9 @@ const SCHEMA = [
   `ALTER TABLE orders ADD COLUMN rider_seen_at DATETIME NULL`,
   `ALTER TABLE orders ADD COLUMN geo_ok TINYINT NOT NULL DEFAULT 0`,
   // Precio del envío de ese código postal (vacío = el de la marca)
-  `ALTER TABLE zones ADD COLUMN envio DECIMAL(6,2) NULL`
+  `ALTER TABLE zones ADD COLUMN envio DECIMAL(6,2) NULL`,
+  // Cupón «solo una vez por cliente» (por cuenta o por teléfono)
+  `ALTER TABLE coupons ADD COLUMN una_vez TINYINT NOT NULL DEFAULT 0`
 ];
 
 const DEFAULTS = {

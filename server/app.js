@@ -86,7 +86,7 @@ const ENT = {
   brands: { perm: "carta", label: "marca", order: "sort, id", f: { name: "str*:120", tipo: "str:120", color: "color", cover: "img", cats: "json", envio: "money", minimo: "money", t_min: "int", t_max: "int", promo: "str:80", featured: "bool", active: "bool", sort: "int" } },
   dishes: { perm: "carta", label: "plato", order: "brand_id, sort, id", filter: ["brand_id"], f: { brand_id: "int", section: "str*:80", name: "str*:120", descr: "text", price: "money", image: "img", tag: "str:40", popular: "bool", active: "bool", sort: "int", options: "options" } },
   promos: { perm: "ofertas", label: "oferta", order: "sort, id", f: { title: "str*:80", subtitle: "str:140", image: "img", brand_id: "int?", color: "color", active: "bool", sort: "int" } },
-  coupons: { perm: "ofertas", label: "cupón", order: "active DESC, code", where: "customer_id IS NULL", f: { code: "code*", kind: "enum:fijo,pct", value: "money", min: "money", max_uses: "int?", expires: "date?", active: "bool" } }
+  coupons: { perm: "ofertas", label: "cupón", order: "active DESC, code", where: "customer_id IS NULL", f: { code: "code*", kind: "enum:fijo,pct", value: "money", min: "money", max_uses: "int?", una_vez: "bool", expires: "date?", active: "bool" } }
 };
 const LABELS = { name: "Nombre", address: "Dirección", phone: "Teléfono", title: "Título", section: "Sección", code: "Código", price: "Precio", value: "Valor" };
 
@@ -119,13 +119,21 @@ async function geocode(address, cp, muni, center) {
   return null;
 }
 
-async function couponCheck(code, sub, cli) {
+async function couponCheck(code, sub, cli, phone) {
   code = String(code || "").trim().toUpperCase(); if (!code) return null;
   const c = await one("SELECT * FROM coupons WHERE code = ? AND active = 1", [code]);
   if (!c) throw bad("Ese cupón no existe");
   const why = await P.checkPersonal(c, cli); if (why) throw bad(why);
   if (c.expires && c.expires < new Date().toISOString().slice(0, 10)) throw bad("Ese cupón ha caducado");
   if (c.max_uses != null && c.uses >= c.max_uses) throw bad("Ese cupón ya se ha agotado");
+  // «Solo una vez por cliente»: no vale si ya hay un pedido (no cancelado) con este cupón de la misma cuenta o del mismo teléfono
+  if (+c.una_vez) {
+    const ph = String(phone || (cli && cli.phone) || "").replace(/\D/g, "").slice(-9);
+    const w = [], a = [c.code];
+    if (cli) { w.push("customer_id = ?"); a.push(cli.id); }
+    if (ph.length === 9) { w.push("RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 9) = ?"); a.push(ph); }
+    if (w.length && await one(`SELECT id FROM orders WHERE coupon = ? AND status <> 'cancelado' AND (${w.join(" OR ")}) LIMIT 1`, a)) throw bad("Este cupón es solo para tu primer pedido y ya lo has usado");
+  }
   if (sub < +c.min) throw bad(`Este cupón es para pedidos desde ${(+c.min).toFixed(2).replace(".", ",")} €`);
   const desc = c.kind === "pct" ? r2(sub * Math.min(100, +c.value) / 100) : Math.min(sub, +c.value);
   return { code: c.code, desc, kind: c.kind, value: +c.value, min: +c.min, txt: c.label ? `${c.label}: ${(+c.value).toFixed(2).replace(".", ",")} € de descuento` : c.kind === "pct" ? `${+c.value} % de descuento` : `${(+c.value).toFixed(2).replace(".", ",")} € de descuento` };
@@ -254,7 +262,7 @@ async function createOrder(b, ip, cli) {
   // Precio fijo del CP si lo tiene; si no, por distancia a la cocina más cercana; sin coordenadas, el de la marca
   const delivery = envioGratis && sub >= envioGratis ? 0 : zone.envio != null ? +zone.envio : near ? envioKm(kmTiers(s), near.d) : Math.max(...brandsIn.map(x => +x.envio));
   const service = +s.servicio || 0;
-  const cup = b.cupon ? await couponCheck(b.cupon, sub, cli) : null;
+  const cup = b.cupon ? await couponCheck(b.cupon, sub, cli, phone) : null;
   const discount = r2((cup ? cup.desc : 0) + segundaDesc(lines, D, s.segunda_pct));
   const total = r2(Math.max(0, sub + delivery + service - discount + tip));
   const token = crypto.randomBytes(16).toString("hex");

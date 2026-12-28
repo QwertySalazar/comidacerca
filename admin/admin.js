@@ -469,9 +469,9 @@
       empty: ["🎁", "Sin ofertas", "Las ofertas salen como banners con foto en la portada de la web."] });
     const pHtml = p.html, pBind = p.bind;
     const cu = await simpleList({ ent: "coupons", newTxt: "Nuevo cupón", defaults: { active: 1, kind: "fijo" },
-      cols: [{ h: "Código", v: x => `<b>${esc(x.code)}</b>` }, { h: "Descuento", v: x => x.kind === "pct" ? `${+x.value} %` : eur(x.value) }, { h: "Mínimo", v: x => eur(x.min), cls: "hide-s" }, { h: "Usos", v: x => `${x.uses}${x.max_uses != null ? " / " + x.max_uses : ""}`, cls: "hide-s" }, { h: "Estado", v: x => pillOn(x.active) }],
+      cols: [{ h: "Código", v: x => `<b>${esc(x.code)}</b>` }, { h: "Descuento", v: x => x.kind === "pct" ? `${+x.value} %` : eur(x.value) }, { h: "Mínimo", v: x => eur(x.min), cls: "hide-s" }, { h: "Usos", v: x => `${x.uses}${x.max_uses != null ? " / " + x.max_uses : ""}${+x.una_vez ? " · 1 por cliente" : ""}`, cls: "hide-s" }, { h: "Estado", v: x => pillOn(x.active) }],
       fields: () => [[{ k: "code", l: "Código", req: true, max: 30, ph: "BIENVENIDA" }, { k: "kind", l: "Tipo", t: "select", opts: [["fijo", "Euros fijos"], ["pct", "Porcentaje"]] }],
-        [{ k: "value", l: "Valor (€ o %)", t: "money", req: true }, { k: "min", l: "Pedido mínimo (€)", t: "money" }], [{ k: "max_uses", l: "Usos máximos", t: "int", null: true, help: "Vacío = sin límite" }, { k: "expires", l: "Caduca el", t: "date" }], { k: "active", l: "Activo", t: "bool" }],
+        [{ k: "value", l: "Valor (€ o %)", t: "money", req: true }, { k: "min", l: "Pedido mínimo (€)", t: "money" }], [{ k: "max_uses", l: "Usos máximos", t: "int", null: true, help: "Vacío = sin límite" }, { k: "expires", l: "Caduca el", t: "date" }], { k: "una_vez", l: "Solo una vez por cliente", t: "bool" }, { k: "active", l: "Activo", t: "bool" }],
       empty: ["🏷️", "Sin cupones", "Crea códigos de descuento para tus clientes."] });
     $("#barR").innerHTML = '<button class="btn ghost" id="nP">+ Oferta</button><button class="btn" id="nC">+ Cupón</button>';
     $("#nP").onclick = () => p.open(null); $("#nC").onclick = () => cu.open(null);
